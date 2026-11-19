@@ -2,43 +2,25 @@ package com.yourname.remotecontrol.viewmodel
 
 import android.app.Application
 import android.content.Intent
-import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yourname.remotecontrol.model.Device
 import com.yourname.remotecontrol.service.CommandClient
 import com.yourname.remotecontrol.service.RemoteCommand
 import com.yourname.remotecontrol.service.RemoteControlService
+import com.yourname.remotecontrol.service.YouTubeHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 class DeviceViewModel(application: Application) : AndroidViewModel(application) {
 
-    companion object {
-        private const val TAG = "DeviceViewModel"
-    }
-
     private val context = application.applicationContext
-
-    // HTTP Client để gửi lệnh đến thiết bị khác
     private val commandClient = CommandClient()
 
-    // HTTP Client để tra cứu tên video (không dùng chung commandClient để tránh timeout)
-    private val titleClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
-
-    // === UI State ===
     private val _discoveredDevices = MutableStateFlow<List<Device>>(emptyList())
     val discoveredDevices: StateFlow<List<Device>> = _discoveredDevices.asStateFlow()
 
@@ -64,10 +46,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
     init {
-        // Khởi động Foreground Service & Web Remote Server
         RemoteControlService.ensureStarted(context)
 
-        // Lấy state từ service
         viewModelScope.launch {
             RemoteControlService.currentState.collect { state ->
                 _discoveredDevices.value = state.discoveredDevices
@@ -78,25 +58,17 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        // Lắng nghe command events từ service
         viewModelScope.launch {
             RemoteControlService.commandEvents.collect { command ->
                 when (command) {
-                    is RemoteCommand.Paired -> {
-                        showToast("${command.senderName} đã ghép đôi với bạn!")
-                    }
-                    is RemoteCommand.LoadVideo -> {
-                        showToast("Đang mở video...")
-                    }
+                    is RemoteCommand.Paired -> showToast("${command.senderName} đã ghép đôi với bạn!")
+                    is RemoteCommand.LoadVideo -> showToast("Đang mở video...")
                 }
             }
         }
 
-        // Lắng nghe toast từ service
         viewModelScope.launch {
-            RemoteControlService.toastMessages.collect { msg ->
-                showToast(msg)
-            }
+            RemoteControlService.toastMessages.collect { showToast(it) }
         }
     }
 
@@ -136,47 +108,28 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             showToast("Chưa ghép đôi với thiết bị nào")
             return
         }
-        viewModelScope.launch {
-            commandClient.loadVideo(device, url)
-                .onSuccess { showToast("Đã gửi video") }
-                .onFailure { showToast("Lỗi: ${it.message}") }
-        }
+        launchCommand(device, "Đã gửi video") { commandClient.loadVideo(it, url) }
     }
 
-    fun sendNext() {
-        val device = _pairedDevice.value ?: return
-        viewModelScope.launch { commandClient.next(device).onFailure { showToast("Lỗi: ${it.message}") } }
-    }
-
-    fun sendPrevious() {
-        val device = _pairedDevice.value ?: return
-        viewModelScope.launch { commandClient.previous(device).onFailure { showToast("Lỗi: ${it.message}") } }
-    }
-
-    fun sendPlayPause() {
-        val device = _pairedDevice.value ?: return
-        viewModelScope.launch { commandClient.playPause(device).onFailure { showToast("Lỗi: ${it.message}") } }
-    }
-
+    fun sendNext() = launchCommand { commandClient.next(it) }
+    fun sendPrevious() = launchCommand { commandClient.previous(it) }
+    fun sendPlayPause() = launchCommand { commandClient.playPause(it) }
     fun sendSetVolume(volume: Int) {
         val device = _pairedDevice.value ?: return
         viewModelScope.launch { commandClient.setVolume(device, volume) }
     }
+    fun sendOpenApp() = launchCommand(successMessage = "Đã mở app trên máy điều khiển") { commandClient.openApp(it) }
+    fun sendLockScreen() = launchCommand(successMessage = "Đã gửi lệnh tắt màn hình") { commandClient.lockScreen(it) }
 
-    fun sendOpenApp() {
-        val device = _pairedDevice.value ?: return
+    private fun launchCommand(
+        target: Device? = _pairedDevice.value,
+        successMessage: String? = null,
+        block: suspend (Device) -> Result<Boolean>
+    ) {
+        val device = target ?: return
         viewModelScope.launch {
-            commandClient.openApp(device)
-                .onSuccess { showToast("Đã mở app trên máy điều khiển") }
-                .onFailure { showToast("Lỗi: ${it.message}") }
-        }
-    }
-
-    fun sendLockScreen() {
-        val device = _pairedDevice.value ?: return
-        viewModelScope.launch {
-            commandClient.lockScreen(device)
-                .onSuccess { showToast("Đã gửi lệnh tắt màn hình") }
+            block(device)
+                .onSuccess { if (successMessage != null) showToast(successMessage) }
                 .onFailure { showToast("Lỗi: ${it.message}") }
         }
     }
@@ -185,23 +138,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun showMessage(message: String) { _toastMessage.value = message }
     private fun showToast(message: String) { _toastMessage.value = message }
 
-    // ==================== Tra cứu tên video (YouTube oEmbed) ====================
+    // ==================== Tra cứu tên video ====================
 
     suspend fun fetchVideoTitle(url: String): String? = withContext(Dispatchers.IO) {
-        try {
-            val encoded = URLEncoder.encode(url, "UTF-8")
-            val request = Request.Builder()
-                .url("https://www.youtube.com/oembed?format=json&url=$encoded")
-                .get()
-                .build()
-            titleClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
-                JSONObject(body).optString("title").ifBlank { null }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "fetchVideoTitle failed: $url", e)
-            null
-        }
+        YouTubeHelper.fetchVideoTitle(url)
     }
 }

@@ -1,7 +1,5 @@
 package com.yourname.remotecontrol.ui.screens
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,8 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -31,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yourname.remotecontrol.model.Device
+import com.yourname.remotecontrol.service.YouTubeHelper
 import com.yourname.remotecontrol.ui.theme.*
 import com.yourname.remotecontrol.viewmodel.DeviceViewModel
 
@@ -63,11 +62,8 @@ fun RemoteControlScreen(
     // Tự lấy tên video khi dán link YouTube hợp lệ
     LaunchedEffect(youtubeUrl) {
         videoTitle = ""
-        if (youtubeUrl.isNotBlank() && extractVideoId(youtubeUrl) != null) {
-            val title = viewModel.fetchVideoTitle(youtubeUrl.trim())
-            if (title != null) {
-                videoTitle = title
-            }
+        if (youtubeUrl.isNotBlank() && YouTubeHelper.extractVideoId(youtubeUrl) != null) {
+            videoTitle = viewModel.fetchVideoTitle(youtubeUrl.trim()).orEmpty()
         }
     }
 
@@ -144,47 +140,18 @@ fun RemoteControlScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Button(
-                    onClick = { viewModel.sendLockScreen() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DarkSurfaceVariant,
-                        contentColor = WhiteText
-                    )
-                ) {
-                    Icon(
-                        Icons.Default.PowerSettingsNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = PurplePrimary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Tắt màn hình", fontWeight = FontWeight.Medium)
-                }
-
-                Button(
-                    onClick = { viewModel.sendOpenApp() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DarkSurfaceVariant,
-                        contentColor = WhiteText
-                    )
-                ) {
-                    Icon(
-                        Icons.Default.Home,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = PurplePrimary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Home", fontWeight = FontWeight.Medium)
-                }
+                QuickActionButton(
+                    icon = Icons.Default.PowerSettingsNew,
+                    label = "Tắt màn hình",
+                    modifier = Modifier.weight(1f),
+                    onClick = { viewModel.sendLockScreen() }
+                )
+                QuickActionButton(
+                    icon = Icons.Default.Home,
+                    label = "Home",
+                    modifier = Modifier.weight(1f),
+                    onClick = { viewModel.sendOpenApp() }
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -419,38 +386,50 @@ fun RemoteControlScreen(
 }
 
 @Composable
+private fun QuickActionButton(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(50.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = DarkSurfaceVariant,
+            contentColor = WhiteText
+        )
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = PurplePrimary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
 private fun PlayerControlButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     size: androidx.compose.ui.unit.Dp,
     iconSize: androidx.compose.ui.unit.Dp,
     color: Brush,
     onClick: () -> Unit
 ) {
-    val scale by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = tween(200),
-        label = "scale"
-    )
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .size(size)
                 .clip(CircleShape)
                 .background(color)
-                .clickable { onClick() },
+                .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = WhiteText,
-                modifier = Modifier
-                    .size(iconSize)
-                    .scale(scale)
+                modifier = Modifier.size(iconSize)
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -460,20 +439,4 @@ private fun PlayerControlButton(
             color = WhiteTextSecondary
         )
     }
-}
-
-/** Trích video ID từ link YouTube (hỗ trợ youtube.com/watch, youtu.be, shorts, embed) */
-private fun extractVideoId(url: String): String? {
-    if (url.isBlank()) return null
-    val youtuBeRegex = Regex("""youtu\.be/([a-zA-Z0-9_-]{11})""")
-    youtuBeRegex.find(url)?.let { return it.groupValues[1] }
-    val watchRegex = Regex("""[?&]v=([a-zA-Z0-9_-]{11})""")
-    watchRegex.find(url)?.let { return it.groupValues[1] }
-    val embedRegex = Regex("""/embed/([a-zA-Z0-9_-]{11})""")
-    embedRegex.find(url)?.let { return it.groupValues[1] }
-    val shortsRegex = Regex("""/shorts/([a-zA-Z0-9_-]{11})""")
-    shortsRegex.find(url)?.let { return it.groupValues[1] }
-    val directRegex = Regex("""^([a-zA-Z0-9_-]{11})$""")
-    directRegex.find(url.trim())?.let { return it.groupValues[1] }
-    return null
 }

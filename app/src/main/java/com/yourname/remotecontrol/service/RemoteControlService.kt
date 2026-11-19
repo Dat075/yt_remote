@@ -10,7 +10,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
-import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -24,20 +23,15 @@ import androidx.core.app.NotificationCompat
 import com.yourname.remotecontrol.MainActivity
 import com.yourname.remotecontrol.R
 import com.yourname.remotecontrol.model.Device
-import com.google.gson.Gson
-import com.google.gson.JsonObject
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
-import java.io.IOException
 import java.io.InputStreamReader
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -45,25 +39,17 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
-import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
  * Các lệnh điều khiển từ xa phát sự kiện tới UI / ViewModel.
  */
 sealed class RemoteCommand {
-    /** Thiết bị khác đã ghép đôi với mình */
     data class Paired(val senderName: String) : RemoteCommand()
-    /** Load video từ URL */
     data class LoadVideo(val url: String) : RemoteCommand()
 }
 
-/**
- * Foreground Service - chạy HTTP server + UDP discovery.
- * Đây là KEY để mở được YouTube từ background trên Android 10+.
- */
 data class ServiceState(
     val discoveredDevices: List<Device> = emptyList(),
     val isScanning: Boolean = false,
@@ -102,41 +88,41 @@ class RemoteControlService : Service() {
         }
     }
 
-    // HTTP Server
     private var httpServer: NanoHTTPD? = null
-
-    // TCP Server (giống remotephone-main)
     private var tcpServer: ServerSocket? = null
     private var tcpServerJob: Job? = null
-
-    // UDP Discovery
     private var discoveryScope: CoroutineScope? = null
+
     private val deviceId = UUID.randomUUID().toString()
     private val deviceName = "RemoteControl-${Build.MODEL}"
-    private val gson = Gson()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var audioManager: AudioManager? = null
+    private val lastSeenMap = ConcurrentHashMap<String, Long>()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private val iconBytes: ByteArray? by lazy {
+        try {
+            resources.openRawResource(R.drawable.ic_launcher_dog).use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Volatile
+    private var isStartingHttp = false
+
+    @Volatile
+    private var activeHttpPort = HTTP_PORT
 
     private fun updateState(update: (ServiceState) -> ServiceState) {
         currentState.value = update(currentState.value)
     }
 
-    private var audioManager: AudioManager? = null
-    private val lastSeenMap = ConcurrentHashMap<String, Long>()
-
-    private var wakeLock: PowerManager.WakeLock? = null
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val oembedClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
-
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, "Service onCreate")
-
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-        // WakeLock giữ CPU chạy
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RemoteControl::WakeLock").apply { acquire() }
@@ -144,7 +130,7 @@ class RemoteControlService : Service() {
             Log.e(TAG, "WakeLock error", e)
         }
 
-        createNotificationChannel()
+        ensureNotificationChannel(CHANNEL_ID, "Remote Control", NotificationManager.IMPORTANCE_LOW, "Dịch vụ điều khiển từ xa", silent = true)
         startForeground(NOTIFICATION_ID, buildNotification("Đang chạy", "Đang khởi động Web Remote..."))
 
         ensureHttpServerRunning()
@@ -156,9 +142,7 @@ class RemoteControlService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "STOP" -> stopSelf()
-            ACTION_TOGGLE_SCAN -> {
-                if (currentState.value.isScanning) stopDiscovery() else startDiscovery()
-            }
+            ACTION_TOGGLE_SCAN -> if (currentState.value.isScanning) stopDiscovery() else startDiscovery()
             ACTION_ENSURE_RUNNING, null -> {
                 ensureHttpServerRunning()
                 refreshLocalDevice()
@@ -170,31 +154,43 @@ class RemoteControlService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        Log.d(TAG, "Service onDestroy")
         stopDiscovery()
-        httpServer?.stop()
+        try { httpServer?.stop() } catch (_: Exception) {}
         tcpServerJob?.cancel()
         try { tcpServer?.close() } catch (_: Exception) {}
         serviceScope.cancel()
-        wakeLock?.release()
+        try { wakeLock?.release() } catch (_: Exception) {}
         super.onDestroy()
     }
 
     // ==================== Notification ====================
 
-    private fun createNotificationChannel() {
+    private fun ensureNotificationChannel(
+        id: String,
+        name: String,
+        importance: Int,
+        desc: String,
+        silent: Boolean = false
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, "Remote Control", NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "Dịch vụ điều khiển từ xa" }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
+            if (nm.getNotificationChannel(id) == null) {
+                val channel = NotificationChannel(id, name, importance).apply {
+                    description = desc
+                    if (silent) setSound(null, null)
+                }
+                nm.createNotificationChannel(channel)
+            }
         }
     }
 
     private fun buildNotification(title: String, content: String): Notification {
-        val intent = Intent(this, MainActivity::class.java)
-        val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pi = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(content)
@@ -205,12 +201,6 @@ class RemoteControlService : Service() {
     }
 
     // ==================== HTTP Server ====================
-
-    @Volatile
-    private var isStartingHttp = false
-
-    @Volatile
-    private var activeHttpPort = HTTP_PORT
 
     private fun ensureHttpServerRunning() {
         if (httpServer?.isAlive == true || isStartingHttp) return
@@ -229,55 +219,49 @@ class RemoteControlService : Service() {
             override fun serve(session: IHTTPSession): Response {
                 val uri = session.uri ?: "/"
                 val method = session.method
-                Log.d(TAG, "HTTP $method $uri from ${session.remoteIpAddress}")
-
                 if (method == Method.OPTIONS) {
-                    return withCorsHeaders(
-                        newFixedLengthResponse(Response.Status.OK, "text/plain", "")
-                    )
+                    return withCorsHeaders(newFixedLengthResponse(Response.Status.OK, "text/plain", ""))
                 }
 
-                val resp = when {
-                    uri == "/" || uri == "/index.html" -> {
-                        newFixedLengthResponse(
-                            Response.Status.OK,
-                            "text/html; charset=utf-8",
-                            WebRemotePage.HTML
-                        )
+                val resp = when (uri) {
+                    "/", "/index.html" -> newFixedLengthResponse(
+                        Response.Status.OK,
+                        "text/html; charset=utf-8",
+                        WebRemotePage.HTML
+                    )
+                    "/icon.png", "/favicon.ico" -> handleIcon()
+                    "/ping" -> json(JSONObject().put("status", "ok").put("device", Build.MODEL))
+                    "/api/status" -> json(
+                        JSONObject()
+                            .put("status", "ok")
+                            .put("device", Build.MODEL)
+                            .put("host", getLocalIp() ?: "")
+                            .put("port", activeHttpPort)
+                    )
+                    "/api/oembed" -> {
+                        val target = session.parameters["url"]?.firstOrNull().orEmpty()
+                        val title = if (target.isNotBlank()) YouTubeHelper.fetchVideoTitle(target).orEmpty() else ""
+                        json(JSONObject().put("title", title))
                     }
-                    uri == "/icon.png" || uri == "/favicon.ico" -> handleIcon()
-                    uri == "/ping" -> json(JsonObject().apply {
-                        addProperty("status", "ok"); addProperty("device", Build.MODEL)
-                    })
-                    uri == "/api/status" -> json(JsonObject().apply {
-                        addProperty("status", "ok")
-                        addProperty("device", Build.MODEL)
-                        addProperty("host", getLocalIp() ?: "")
-                        addProperty("port", activeHttpPort)
-                    })
-                    uri == "/api/oembed" -> handleOembed(session)
-                    uri == "/api/open-app" -> {
-                        mainHandler.post {
-                            wakeAndUnlockScreen()
-                            openAppWithFullScreenIntent()
-                        }
-                        json(JsonObject().apply { addProperty("status", "ok") })
+                    "/api/open-app" -> {
+                        mainHandler.post { openAppHome() }
+                        json(JSONObject().put("status", "ok"))
                     }
-                    uri == "/api/lock-screen" -> {
+                    "/api/lock-screen" -> {
                         mainHandler.post { lockScreen() }
-                        json(JsonObject().apply { addProperty("status", "ok") })
+                        json(JSONObject().put("status", "ok"))
                     }
-                    uri == "/pair" -> {
+                    "/pair" -> {
                         val name = session.parameters["name"]?.firstOrNull() ?: "Unknown"
                         mainHandler.post { commandEvents.tryEmit(RemoteCommand.Paired(name)) }
-                        json(JsonObject().apply { addProperty("status", "ok"); addProperty("paired", true) })
+                        json(JSONObject().put("status", "ok").put("paired", true))
                     }
-                    uri == "/player/load" -> handleLoad(session, method)
-                    uri == "/player/play-pause" -> handlePlayPause()
-                    uri == "/player/previous" -> handlePrevious()
-                    uri == "/player/next" -> handleNext()
-                    uri == "/player/volume" -> handleVolume(session, method)
-                    else -> json(JsonObject().apply { addProperty("error", "Unknown: $uri") })
+                    "/player/load" -> handleLoad(session, method)
+                    "/player/play-pause" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                    "/player/previous" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                    "/player/next" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+                    "/player/volume" -> handleVolume(session, method)
+                    else -> json(JSONObject().put("error", "Unknown: $uri"))
                 }
                 return withCorsHeaders(resp)
             }
@@ -307,12 +291,7 @@ class RemoteControlService : Service() {
                 if (server.isAlive) {
                     httpServer = server
                     activeHttpPort = server.listeningPort
-                    updateState {
-                        it.copy(
-                            isWebServerRunning = true,
-                            webServerError = null
-                        )
-                    }
+                    updateState { it.copy(isWebServerRunning = true, webServerError = null) }
                     refreshLocalDevice()
                     Log.d(TAG, "HTTP server started on 0.0.0.0:$activeHttpPort")
                     return
@@ -333,105 +312,52 @@ class RemoteControlService : Service() {
         }
     }
 
-    private fun withCorsHeaders(response: Response): Response {
-        response.addHeader("Access-Control-Allow-Origin", "*")
-        response.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        response.addHeader("Access-Control-Allow-Headers", "Content-Type")
-        response.addHeader("Cache-Control", "no-store")
-        return response
+    private fun withCorsHeaders(response: Response): Response = response.apply {
+        addHeader("Access-Control-Allow-Origin", "*")
+        addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        addHeader("Access-Control-Allow-Headers", "Content-Type")
+        addHeader("Cache-Control", "no-store")
     }
 
     // ==================== HTTP Handlers ====================
 
     private fun handleIcon(): Response {
-        return try {
-            val bytes = resources.openRawResource(R.drawable.ic_launcher_dog).use { it.readBytes() }
-            NanoHTTPD.newFixedLengthResponse(
-                Response.Status.OK,
-                "image/png",
-                ByteArrayInputStream(bytes),
-                bytes.size.toLong()
-            )
-        } catch (e: Exception) {
-            NanoHTTPD.newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found")
-        }
+        val bytes = iconBytes ?: return NanoHTTPD.newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found")
+        return NanoHTTPD.newFixedLengthResponse(
+            Response.Status.OK,
+            "image/png",
+            ByteArrayInputStream(bytes),
+            bytes.size.toLong()
+        )
     }
 
     private fun handleLoad(session: IHTTPSession, method: NanoHTTPD.Method): Response {
-        var url = session.parameters["url"]?.firstOrNull() ?: ""
-        if (url.isEmpty()) {
-            val parsed = parseJsonBody(session, method)
-            url = parsed["url"] ?: ""
+        val url = session.parameters["url"]?.firstOrNull()
+            ?: parseJsonBody(session, method)?.optString("url")
+            ?: ""
+        if (url.isBlank()) {
+            return json(JSONObject().put("error", "Missing url"))
         }
-
-        if (url.isEmpty()) {
-            Log.w(TAG, "handleLoad: no URL found")
-            return json(JsonObject().apply { addProperty("error", "Missing url") })
-        }
-
-        Log.d(TAG, "handleLoad: opening URL: $url")
         mainHandler.post { openYouTube(url) }
         commandEvents.tryEmit(RemoteCommand.LoadVideo(url))
-        return json(JsonObject().apply { addProperty("status", "ok"); addProperty("url", url) })
+        return json(JSONObject().put("status", "ok").put("url", url))
     }
 
-    private fun handleOembed(session: IHTTPSession): Response {
-        val targetUrl = session.parameters["url"]?.firstOrNull()
-        if (targetUrl.isNullOrBlank()) {
-            return json(JsonObject().apply { addProperty("title", "") })
-        }
-        return try {
-            val encoded = URLEncoder.encode(targetUrl, "UTF-8")
-            val req = Request.Builder()
-                .url("https://www.youtube.com/oembed?format=json&url=$encoded")
-                .get()
-                .build()
-            oembedClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return json(JsonObject().apply { addProperty("title", "") })
-                }
-                val body = resp.body?.string() ?: "{}"
-                val title = JSONObject(body).optString("title", "")
-                json(JsonObject().apply { addProperty("title", title) })
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "handleOembed failed", e)
-            json(JsonObject().apply { addProperty("title", "") })
-        }
-    }
-
-    private fun handlePlayPause(): Response {
-        mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
-        return json(JsonObject().apply { addProperty("status", "ok") })
-    }
-
-    private fun handlePrevious(): Response {
-        mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
-        return json(JsonObject().apply { addProperty("status", "ok") })
-    }
-
-    private fun handleNext(): Response {
-        mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
-        return json(JsonObject().apply { addProperty("status", "ok") })
+    private fun handleMediaKey(keyCode: Int): Response {
+        mainHandler.post { dispatchMediaKey(keyCode) }
+        return json(JSONObject().put("status", "ok"))
     }
 
     private fun handleVolume(session: IHTTPSession, method: NanoHTTPD.Method): Response {
-        var volStr = session.parameters["volume"]?.firstOrNull() ?: ""
-        if (volStr.isEmpty()) {
-            val parsed = parseJsonBody(session, method)
-            volStr = parsed["volume"] ?: "50"
-        }
+        val volStr = session.parameters["volume"]?.firstOrNull()
+            ?: parseJsonBody(session, method)?.optString("volume")
+            ?: "50"
         val vol = volStr.toIntOrNull()?.coerceIn(0, 100) ?: 50
-        mainHandler.post {
-            try {
-                val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
-                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, (vol * max / 100), 0)
-            } catch (e: Exception) { Log.e(TAG, "Volume err", e) }
-        }
-        return json(JsonObject().apply { addProperty("status", "ok"); addProperty("volume", vol) })
+        mainHandler.post { applyVolume(vol) }
+        return json(JSONObject().put("status", "ok").put("volume", vol))
     }
 
-    // ==================== TCP Command Server (giống remotephone-main) ====================
+    // ==================== TCP Command Server ====================
 
     private fun startTcpServer() {
         tcpServerJob = serviceScope.launch(Dispatchers.IO) {
@@ -440,81 +366,10 @@ class RemoteControlService : Service() {
                     reuseAddress = true
                     bind(InetSocketAddress(TCP_PORT))
                 }
-                Log.d(TAG, "TCP server on port $TCP_PORT")
-
                 while (isActive) {
                     val socket = tcpServer?.accept() ?: break
                     socket.tcpNoDelay = true
-                    launch {
-                        try {
-                            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), "UTF-8"))
-                            var line: String?
-                            while (isActive) {
-                                line = reader.readLine() ?: break
-                                Log.d(TAG, "TCP recv: $line")
-                                try {
-                                    val json = JSONObject(line)
-                                    val type = json.optString("type", "")
-                                    val youtubeUrl = json.optString("youtubeUrl", "")
-
-                                    when (type) {
-                                        "YOUTUBE" -> {
-                                            if (youtubeUrl.isNotEmpty()) {
-                                                mainHandler.post { openYouTube(youtubeUrl) }
-                                                commandEvents.tryEmit(RemoteCommand.LoadVideo(youtubeUrl))
-                                            }
-                                        }
-                                        "PAUSE_YOUTUBE", "PLAY_PAUSE" -> {
-                                            mainHandler.post {
-                                                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                                            }
-                                        }
-                                        "PREVIOUS" -> {
-                                            mainHandler.post {
-                                                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                                            }
-                                        }
-                                        "NEXT" -> {
-                                            mainHandler.post {
-                                                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-                                            }
-                                        }
-                                        "OPEN_APP" -> {
-                                            mainHandler.post {
-                                                // Đánh thức màn hình
-                                                wakeAndUnlockScreen()
-                                                // Dùng full-screen intent notification để mở app
-                                                // (cách duy nhất hoạt động 100% trên Android 10+)
-                                                openAppWithFullScreenIntent()
-                                                Log.d(TAG, "OPEN_APP: Full-screen intent fired")
-                                            }
-                                        }
-                                        "VOLUME" -> {
-                                            val vol = json.optInt("volumeValue", 50).coerceIn(0, 100)
-                                            mainHandler.post {
-                                                try {
-                                                    val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
-                                                    audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, (vol * max / 100), 0)
-                                                } catch (e: Exception) {}
-                                            }
-                                        }
-                                        "LOCK_SCREEN" -> {
-                                            mainHandler.post {
-                                                lockScreen()
-                                                Log.d(TAG, "LOCK_SCREEN: screen lock triggered")
-                                            }
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    Log.e(TAG, "TCP parse err: ${e.message}")
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "TCP client err: ${e.message}")
-                        } finally {
-                            try { socket.close() } catch (_: Exception) {}
-                        }
-                    }
+                    launch { handleTcpClient(socket) }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "TCP server err: ${e.message}")
@@ -522,215 +377,176 @@ class RemoteControlService : Service() {
         }
     }
 
-    // ==================== YouTube Opening ====================
-
-    /**
-     * Mở YouTube bằng app MẶC ĐỊNH của máy (YouTube / ReVanced / trình duyệt...).
-     *
-     * Cơ chế hoạt động (đã chạy 100% với nút "Màn hình chính"):
-     * 1. Service (background) → full-screen intent notification → MainActivity
-     * 2. MainActivity.onResume() → Intent ACTION_VIEW = app mặc định
-     * Đây là cách DUY NHẤT mở được activity từ background trên Android 10+.
-     */
-    private fun openYouTube(url: String) {
+    private fun handleTcpClient(socket: java.net.Socket) {
         try {
-            Log.d(TAG, "openYouTube: $url")
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), "UTF-8"))
+            while (serviceScope.isActive) {
+                val line = reader.readLine() ?: break
+                try {
+                    val json = JSONObject(line)
+                    when (json.optString("type", "")) {
+                        "YOUTUBE" -> {
+                            val url = json.optString("youtubeUrl", "")
+                            if (url.isNotEmpty()) {
+                                mainHandler.post { openYouTube(url) }
+                                commandEvents.tryEmit(RemoteCommand.LoadVideo(url))
+                            }
+                        }
+                        "PAUSE_YOUTUBE", "PLAY_PAUSE" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+                        "PREVIOUS" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+                        "NEXT" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
+                        "OPEN_APP" -> mainHandler.post { openAppHome() }
+                        "VOLUME" -> {
+                            val vol = json.optInt("volumeValue", 50).coerceIn(0, 100)
+                            mainHandler.post { applyVolume(vol) }
+                        }
+                        "LOCK_SCREEN" -> mainHandler.post { lockScreen() }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "TCP parse err: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "TCP client err: ${e.message}")
+        } finally {
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
 
-            // Đánh thức màn hình
+    // ==================== Device Actions ====================
+
+    private fun openYouTube(url: String) {
+        MainActivity.pendingYoutubeUrl = url
+        launchMainActivity(
+            youtubeUrl = url,
+            channelId = YOUTUBE_OPEN_CHANNEL,
+            channelName = "Mở video YouTube",
+            notificationId = 3002,
+            title = "YouTube Remote",
+            text = "Đang mở video...",
+            preferOverlay = true
+        )
+    }
+
+    private fun openAppHome() {
+        launchMainActivity(
+            youtubeUrl = null,
+            channelId = CHANNEL_ID,
+            channelName = "Remote Control",
+            notificationId = 9999,
+            title = "Màn hình chính",
+            text = "Đang mở app...",
+            preferOverlay = false
+        )
+    }
+
+    private fun launchMainActivity(
+        youtubeUrl: String?,
+        channelId: String,
+        channelName: String,
+        notificationId: Int,
+        title: String,
+        text: String,
+        preferOverlay: Boolean
+    ) {
+        try {
             wakeAndUnlockScreen()
-
-            // Lưu URL chờ mở — MainActivity.onResume() sẽ xử lý (bằng app mặc định)
-            com.yourname.remotecontrol.MainActivity.pendingYoutubeUrl = url
-
-            val intent = Intent(this, com.yourname.remotecontrol.MainActivity::class.java).apply {
+            val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
                 )
-                putExtra("youtube_url", url)
+                if (youtubeUrl != null) putExtra("youtube_url", youtubeUrl)
             }
 
-            // Đợi MainActivity render xong (onResume sẽ mở app mặc định) —
-            // nếu đang ở nền, dùng quyền overlay để startActivity không bị chặn
-            var opened = false
-
-            // Cách 1: startActivity trực tiếp — nếu có quyền SYSTEM_ALERT_WINDOW
-            // (Android miễn trừ chặn background activity cho app có quyền overlay)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                Settings.canDrawOverlays(this)
-            ) {
+            if (preferOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(this)) {
                 try {
                     startActivity(intent)
-                    opened = true
-                    Log.d(TAG, "YouTube opening via startActivity (overlay permission)")
+                    return
                 } catch (e: Exception) {
                     Log.w(TAG, "startActivity failed: ${e.message}")
                 }
             }
 
-            // Cách 2: full-screen intent notification (mở ≤ API 32 hoặc khi không có overlay)
-            if (!opened) {
-                try {
-                    createYouTubeOpenChannel()
-                    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    } else {
-                        PendingIntent.FLAG_UPDATE_CURRENT
-                    }
-                    val pi = PendingIntent.getActivity(this, 3002, intent, flags)
-                    val notification = NotificationCompat.Builder(this, YOUTUBE_OPEN_CHANNEL)
-                        .setSmallIcon(android.R.drawable.ic_media_play)
-                        .setContentTitle("YouTube Remote")
-                        .setContentText("Đang mở video...")
-                        .setPriority(NotificationCompat.PRIORITY_MAX)
-                        .setCategory(NotificationCompat.CATEGORY_CALL)
-                        .setFullScreenIntent(pi, true)
-                        .setAutoCancel(true)
-                        .setTimeoutAfter(3000)
-                        .build()
-                    getSystemService(Context.NOTIFICATION_SERVICE).let { nm ->
-                        (nm as NotificationManager).notify(3002, notification)
-                    }
-                    mainHandler.postDelayed({
-                        try {
-                            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(3002)
-                        } catch (_: Exception) {}
-                    }, 3000)
-                    Log.d(TAG, "Full-screen intent fired (fallback)")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Full-screen notification failed: ${e.message}")
-                    try { startActivity(intent) } catch (_: Exception) {}
-                }
-            }
+            ensureNotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_HIGH, text, silent = true)
+            val pi = PendingIntent.getActivity(
+                this,
+                notificationId,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val notification = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setFullScreenIntent(pi, true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(3000)
+                .build()
 
-            Log.d(TAG, "openYouTube: opened=$opened")
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(notificationId, notification)
+            mainHandler.postDelayed({
+                try { nm.cancel(notificationId) } catch (_: Exception) {}
+            }, 3000)
         } catch (e: Exception) {
-            Log.e(TAG, "openYouTube err", e)
+            Log.e(TAG, "launchMainActivity err", e)
+            try {
+                startActivity(Intent(this, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            } catch (_: Exception) {}
         }
     }
 
-    private fun createYouTubeOpenChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (nm.getNotificationChannel(YOUTUBE_OPEN_CHANNEL) == null) {
-                    val channel = NotificationChannel(
-                        YOUTUBE_OPEN_CHANNEL,
-                        "Mở video YouTube",
-                        NotificationManager.IMPORTANCE_HIGH
-                    ).apply {
-                        description = "Thông báo mở video YouTube từ máy điều khiển"
-                        setSound(null, null)
-                    }
-                    nm.createNotificationChannel(channel)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "createYouTubeOpenChannel err", e)
-            }
+    private fun applyVolume(vol: Int) {
+        try {
+            val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
+            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, vol * max / 100, 0)
+        } catch (e: Exception) {
+            Log.e(TAG, "Volume err", e)
         }
     }
 
     private fun dispatchMediaKey(keyCode: Int) {
         try {
-            val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
-            val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
-            audioManager?.dispatchMediaKeyEvent(down)
-            audioManager?.dispatchMediaKeyEvent(up)
-        } catch (e: Exception) { Log.e(TAG, "MediaKey err", e) }
-    }
-
-    /**
-     * Mở MainActivity bằng full-screen intent notification.
-     * Đây là cách DUY NHẤT hoạt động 100% trên Android 10+
-     * để đưa app lên foreground từ background service.
-     */
-    private fun openAppWithFullScreenIntent() {
-        try {
-            val intent = Intent(this, com.yourname.remotecontrol.MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val pi = PendingIntent.getActivity(this, 2000, intent, flags)
-
-            val openAppNotification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_menu_share)
-                .setContentTitle("Màn hình chính")
-                .setContentText("Đang mở app...")
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setFullScreenIntent(pi, true)
-                .setAutoCancel(true)
-                .setOngoing(false)
-                .build()
-
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(9999, openAppNotification)
-
-            // Hủy notification sau 2 giây
-            mainHandler.postDelayed({
-                nm.cancel(9999)
-            }, 2000)
-
-            Log.d(TAG, "Full-screen intent notification posted")
+            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
         } catch (e: Exception) {
-            Log.e(TAG, "openAppWithFullScreenIntent err", e)
-            // Fallback: thử dùng startActivity trực tiếp
-            try {
-                val intent = Intent(this, com.yourname.remotecontrol.MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                startActivity(intent)
-            } catch (e2: Exception) {
-                Log.e(TAG, "Fallback startActivity also failed", e2)
-            }
+            Log.e(TAG, "MediaKey err", e)
         }
     }
 
-    /**
-     * Đánh thức màn hình để đảm bảo
-     * nút "Màn hình app" hoạt động mượt ở mọi giao diện.
-     */
     private fun wakeAndUnlockScreen() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             @Suppress("DEPRECATION")
             val wl = pm.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                PowerManager.ON_AFTER_RELEASE,
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
                 "RemoteControl::OpenAppWake"
             )
             wl.acquire(2000)
-            Log.d(TAG, "Screen woken for OPEN_APP")
         } catch (e: Exception) {
             Log.e(TAG, "wakeAndUnlockScreen err", e)
         }
     }
 
-    /**
-     * Tắt màn hình bằng DevicePolicyManager.lockNow().
-     * Yêu cầu app đã được kích hoạt làm Device Admin.
-     * Nếu chưa kích hoạt, sẽ mở màn hình cài đặt để người dùng kích hoạt.
-     */
     private fun lockScreen() {
         try {
             val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
             val adminComponent = ComponentName(this, ScreenOffReceiver::class.java)
             if (dpm.isAdminActive(adminComponent)) {
                 dpm.lockNow()
-                Log.d(TAG, "Screen locked successfully")
             } else {
-                Log.w(TAG, "Device admin not active, launching activation screen")
-                // Mở màn hình kích hoạt Device Admin
                 val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
                     putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
-                    putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                        "Cần quyền Quản trị thiết bị để tắt màn hình từ xa khi điều khiển.")
+                    putExtra(
+                        DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        "Cần quyền Quản trị thiết bị để tắt màn hình từ xa khi điều khiển."
+                    )
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 startActivity(intent)
@@ -743,17 +559,13 @@ class RemoteControlService : Service() {
     // ==================== UDP Discovery ====================
 
     private fun startDiscovery() {
+        if (currentState.value.isScanning) return
         updateState { it.copy(isScanning = true) }
         discoveryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         discoveryScope?.launch { udpListener() }
         discoveryScope?.launch { udpBroadcaster() }
         discoveryScope?.launch { cleanupJob() }
-
-        // Set local device
-        val ip = getLocalIp()
-        if (ip != null) {
-            updateState { it.copy(localDevice = Device(id = deviceId, name = deviceName, host = ip, port = HTTP_PORT, isLocal = true)) }
-        }
+        refreshLocalDevice()
     }
 
     private fun stopDiscovery() {
@@ -774,16 +586,19 @@ class RemoteControlService : Service() {
                 try {
                     val pkt = DatagramPacket(buf, buf.size)
                     socket.receive(pkt)
-                    val data = String(pkt.data, 0, pkt.length)
                     val senderIp = pkt.address.hostAddress ?: continue
-                    val localIp = getLocalIp()
-                    if (senderIp == localIp) continue
-                    processDiscovery(senderIp, data)
-                } catch (e: java.net.SocketTimeoutException) { continue }
-                catch (e: Exception) { if (currentState.value.isScanning) Log.e(TAG, "UDP rx err", e) }
+                    if (senderIp == getLocalIp()) continue
+                    processDiscovery(senderIp, String(pkt.data, 0, pkt.length))
+                } catch (_: java.net.SocketTimeoutException) {
+                    continue
+                } catch (e: Exception) {
+                    if (currentState.value.isScanning) Log.e(TAG, "UDP rx err", e)
+                }
             }
             socket.close()
-        } catch (e: Exception) { Log.e(TAG, "UDP listener err", e) }
+        } catch (e: Exception) {
+            Log.e(TAG, "UDP listener err", e)
+        }
     }
 
     private suspend fun udpBroadcaster() = withContext(Dispatchers.IO) {
@@ -791,19 +606,21 @@ class RemoteControlService : Service() {
             val socket = DatagramSocket().apply { broadcast = true }
             while (isActive && currentState.value.isScanning) {
                 try {
-                    val json = JsonObject().apply {
-                        addProperty("deviceId", deviceId)
-                        addProperty("deviceName", deviceName)
-                        addProperty("port", activeHttpPort)
-                    }
-                    val data = gson.toJson(json).toByteArray()
+                    val data = JSONObject()
+                        .put("deviceId", deviceId)
+                        .put("deviceName", deviceName)
+                        .put("port", activeHttpPort)
+                        .toString()
+                        .toByteArray()
                     val pkt = DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), DISCOVERY_PORT)
                     socket.send(pkt)
-                } catch (e: Exception) { /* ignore */ }
+                } catch (_: Exception) {}
                 delay(3000)
             }
             socket.close()
-        } catch (e: Exception) { Log.e(TAG, "UDP tx err", e) }
+        } catch (e: Exception) {
+            Log.e(TAG, "UDP tx err", e)
+        }
     }
 
     private suspend fun cleanupJob() = withContext(Dispatchers.IO) {
@@ -811,23 +628,27 @@ class RemoteControlService : Service() {
             delay(5000)
             val now = System.currentTimeMillis()
             lastSeenMap.entries.removeAll { now - it.value > 10000 }
-            updateState { it.copy(discoveredDevices = currentState.value.discoveredDevices.filter { d -> lastSeenMap.containsKey(d.id) }) }
+            updateState {
+                it.copy(discoveredDevices = currentState.value.discoveredDevices.filter { d -> lastSeenMap.containsKey(d.id) })
+            }
         }
     }
 
     private fun processDiscovery(senderIp: String, data: String) {
         try {
-            val json = gson.fromJson(data, JsonObject::class.java)
-            val id = json.get("deviceId")?.asString ?: return
-            val name = json.get("deviceName")?.asString ?: "Unknown"
-            val port = json.get("port")?.asInt ?: return
+            val json = JSONObject(data)
+            val id = json.optString("deviceId").ifEmpty { return }
+            val name = json.optString("deviceName", "Unknown")
+            val port = json.optInt("port", -1).takeIf { it > 0 } ?: return
             lastSeenMap[id] = System.currentTimeMillis()
             val device = Device(id = id, name = name, host = senderIp, port = port, isLocal = false)
             val list = currentState.value.discoveredDevices.toMutableList()
             val idx = list.indexOfFirst { it.id == id }
-            if (idx >= 0) list[idx] = device else { list.add(device); Log.d(TAG, "Found: $name @ $senderIp") }
+            if (idx >= 0) list[idx] = device else list.add(device)
             updateState { it.copy(discoveredDevices = list) }
-        } catch (e: Exception) { Log.e(TAG, "Parse err", e) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Parse err", e)
+        }
     }
 
     private fun startLocalIpMonitor() {
@@ -863,19 +684,16 @@ class RemoteControlService : Service() {
 
     private fun getLocalIp(): String? {
         return try {
-            // Ưu tiên 1: Giao diện Wi-Fi (wlan*) hoặc Hotspot (ap*)
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            val preferredNames = listOf("wlan", "ap", "swlan", "eth")
-            for (prefix in preferredNames) {
+            val preferredPrefixes = listOf("wlan", "ap", "swlan", "eth")
+            for (prefix in preferredPrefixes) {
                 for (ni in interfaces) {
                     if (ni.isLoopback || !ni.isUp) continue
                     if (!ni.name.lowercase().startsWith(prefix)) continue
-                    val ip = findPrivateIpv4(ni)
-                    if (ip != null) return ip
+                    findPrivateIpv4(ni)?.let { return it }
                 }
             }
 
-            // Ưu tiên 2: WifiManager
             val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             @Suppress("DEPRECATION")
             val wifiIp = wifiManager?.connectionInfo?.ipAddress ?: 0
@@ -889,17 +707,15 @@ class RemoteControlService : Service() {
                 )
             }
 
-            // Ưu tiên 3: Interface mạng LAN khác (bỏ qua mạng di động rmnet/ccmni và VPN tun/ppp)
             val ignoredPrefixes = listOf("rmnet", "ccmni", "tun", "tap", "ppp", "dummy", "lo")
             for (ni in interfaces) {
                 if (ni.isLoopback || !ni.isUp) continue
                 val lower = ni.name.lowercase()
                 if (ignoredPrefixes.any { lower.startsWith(it) }) continue
-                val ip = findPrivateIpv4(ni)
-                if (ip != null) return ip
+                findPrivateIpv4(ni)?.let { return it }
             }
             null
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -926,18 +742,19 @@ class RemoteControlService : Service() {
 
     // ==================== Helpers ====================
 
-    private fun parseJsonBody(session: IHTTPSession, method: NanoHTTPD.Method): Map<String, String> {
-        if (method != NanoHTTPD.Method.POST) return emptyMap()
+    private fun parseJsonBody(session: IHTTPSession, method: NanoHTTPD.Method): JSONObject? {
+        if (method != NanoHTTPD.Method.POST) return null
         return try {
             val params = mutableMapOf<String, String>()
             session.parseBody(params)
-            val body = params["postData"] ?: return emptyMap()
-            val json = gson.fromJson(body, JsonObject::class.java)
-            json.entrySet().associate { it.key to (it.value?.asString ?: "") }
-        } catch (e: Exception) { emptyMap() }
+            val body = params["postData"] ?: return null
+            JSONObject(body)
+        } catch (_: Exception) {
+            null
+        }
     }
 
-    private fun json(obj: JsonObject): NanoHTTPD.Response {
-        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/json", gson.toJson(obj))
+    private fun json(obj: JSONObject): Response {
+        return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json", obj.toString())
     }
 }

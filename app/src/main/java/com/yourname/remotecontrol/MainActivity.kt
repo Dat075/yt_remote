@@ -16,11 +16,8 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.yourname.remotecontrol.model.Device
 import com.yourname.remotecontrol.service.RemoteControlService
@@ -95,61 +92,29 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    // Dialog xin quyền hiển thị trên ứng dụng khác
                     if (showOverlayDialog) {
-                        AlertDialog(
-                            onDismissRequest = { showOverlayDialog = false },
-                            title = {
-                                Text("Cần quyền hiển thị", fontWeight = FontWeight.Bold)
+                        PermissionDialog(
+                            title = "Cần quyền hiển thị",
+                            message = "Để nút \"Màn hình chính\" hoạt động khi điện thoại đang ở giao diện khác, app cần quyền \"Hiển thị trên ứng dụng khác\".\n\nBạn sẽ được chuyển đến Cài đặt để cấp quyền này.",
+                            confirmText = "Mở Cài đặt",
+                            onConfirm = {
+                                showOverlayDialog = false
+                                openOverlaySettings()
                             },
-                            text = {
-                                Text("Để nút \"Màn hình chính\" hoạt động khi điện thoại đang ở giao diện khác, app cần quyền \"Hiển thị trên ứng dụng khác\".\n\nBạn sẽ được chuyển đến Cài đặt để cấp quyền này.")
-                            },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    showOverlayDialog = false
-                                    openOverlaySettings()
-                                }) {
-                                    Text("Mở Cài đặt", color = PurplePrimary)
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showOverlayDialog = false }) {
-                                    Text("Để sau", color = WhiteTextSecondary)
-                                }
-                            },
-                            containerColor = DarkSurface,
-                            titleContentColor = WhiteText,
-                            textContentColor = WhiteTextSecondary
+                            onDismiss = { showOverlayDialog = false }
                         )
                     }
 
-                    // Dialog xin quyền Device Admin (tắt màn hình)
                     if (showAdminDialog) {
-                        AlertDialog(
-                            onDismissRequest = { showAdminDialog = false },
-                            title = {
-                                Text("Quyền tắt màn hình", fontWeight = FontWeight.Bold)
+                        PermissionDialog(
+                            title = "Quyền tắt màn hình",
+                            message = "Để nút \"Tắt màn hình\" hoạt động, app cần quyền Quản trị thiết bị (Device Admin). Quyền này chỉ dùng để tắt màn hình, không truy cập dữ liệu cá nhân.\n\nBạn sẽ được chuyển đến màn hình kích hoạt.",
+                            confirmText = "Kích hoạt",
+                            onConfirm = {
+                                showAdminDialog = false
+                                activateDeviceAdmin()
                             },
-                            text = {
-                                Text("Để nút \"Tắt màn hình\" hoạt động, app cần quyền Quản trị thiết bị (Device Admin). Quyền này chỉ dùng để tắt màn hình, không truy cập dữ liệu cá nhân.\n\nBạn sẽ được chuyển đến màn hình kích hoạt.")
-                            },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    showAdminDialog = false
-                                    activateDeviceAdmin()
-                                }) {
-                                    Text("Kích hoạt", color = PurplePrimary)
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showAdminDialog = false }) {
-                                    Text("Để sau", color = WhiteTextSecondary)
-                                }
-                            },
-                            containerColor = DarkSurface,
-                            titleContentColor = WhiteText,
-                            textContentColor = WhiteTextSecondary
+                            onDismiss = { showAdminDialog = false }
                         )
                     }
 
@@ -270,4 +235,32 @@ class MainActivity : ComponentActivity() {
             Log.e("MainActivity", "activateDeviceAdmin err", e)
         }
     }
+}
+
+@Composable
+private fun PermissionDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(confirmText, color = PurplePrimary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Để sau", color = WhiteTextSecondary)
+            }
+        },
+        containerColor = DarkSurface,
+        titleContentColor = WhiteText,
+        textContentColor = WhiteTextSecondary
+    )
 }

@@ -70,16 +70,12 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
-    implementation(libs.androidx.navigation.compose)
 
     // NanoHTTPD - lightweight HTTP server
     implementation(libs.nanohttpd)
 
     // OkHttp - HTTP client
     implementation(libs.okhttp)
-
-    // Gson - JSON serialization
-    implementation(libs.gson)
 
     debugImplementation(libs.androidx.ui.tooling)
 }
