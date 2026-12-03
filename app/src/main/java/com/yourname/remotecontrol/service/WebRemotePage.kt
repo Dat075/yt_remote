@@ -206,7 +206,51 @@ object WebRemotePage {
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
+    flex-shrink: 0;
   }
+
+  .mix-toggle-row {
+    margin-top: 10px;
+    padding: 10px 12px;
+    background: rgba(37, 35, 54, 0.65);
+    border-radius: 12px;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .mix-toggle-row.show { display: flex; }
+  .mix-toggle-row input[type="checkbox"] {
+    width: 18px; height: 18px; accent-color: var(--purple); cursor: pointer;
+  }
+  .playlist-box {
+    margin-top: 10px;
+    max-height: 190px;
+    overflow-y: auto;
+    background: rgba(15, 14, 23, 0.72);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 12px;
+    padding: 6px;
+    display: none;
+  }
+  .playlist-box.show { display: block; }
+  .track-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .track-item:hover { background: var(--surface-var); }
+  .track-item.active { background: rgba(157, 78, 221, 0.2); color: var(--purple); }
+  .track-idx { color: var(--text-dim); font-size: 12px; min-width: 22px; }
+  .track-name {
+    flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .track-dur { color: var(--text-sec); font-size: 12px; flex-shrink: 0; }
 
   .label-cap {
     font-size: 11px;
@@ -304,11 +348,19 @@ object WebRemotePage {
     <button class="btn-func" onclick="sendAction('/api/open-app', 'Đã về màn hình chính')">🏠 Home</button>
   </div>
 
-  <!-- 1 ô điền link YouTube + chọn số lần lặp + nút Gửi đến máy phát -->
+  <!-- 1 ô điền link YouTube + danh sách kết hợp + chọn số lần lặp + nút Gửi đến máy phát -->
   <div class="card">
-    <div class="section-title">Link YouTube</div>
-    <input type="text" id="urlInput" class="link-input" placeholder="Dán link YouTube tại đây..." oninput="onUrlInput(this.value)">
+    <div class="section-title">Link YouTube / Danh sách kết hợp</div>
+    <input type="text" id="urlInput" class="link-input" placeholder="Dán link YouTube hoặc danh sách kết hợp (Mix)..." oninput="onUrlInput(this.value)">
     <div class="video-title" id="videoTitle" style="display:none;"></div>
+    <div class="mix-toggle-row" id="mixToggleRow">
+      <div class="repeat-info">
+        <span class="repeat-title">🎶 Tự chuyển bài trong danh sách</span>
+        <span class="repeat-sub" id="mixToggleSub">Tự phát lần lượt các bài trong Mix</span>
+      </div>
+      <input type="checkbox" id="autoPlaylistChk" checked onchange="onAutoPlaylistChange()">
+    </div>
+    <div class="playlist-box" id="playlistBox"></div>
     <div class="repeat-row">
       <div class="repeat-info">
         <span class="repeat-title">🔁 Số lần lặp</span>
@@ -323,7 +375,7 @@ object WebRemotePage {
     <button class="btn-primary" id="sendVideoBtn" onclick="sendVideo()">Gửi đến máy phát</button>
     <div class="repeat-status" id="repeatStatus">
       <span id="repeatStatusText">Đang phát lặp: 1 / 1</span>
-      <button type="button" class="btn-cancel-repeat" onclick="cancelRepeat()">Dừng lặp</button>
+      <button type="button" class="btn-cancel-repeat" onclick="cancelRepeat()">Dừng</button>
     </div>
   </div>
 
@@ -367,6 +419,9 @@ object WebRemotePage {
 <script>
   var toastTimer = null;
   var repeatCount = 1;
+  var currentPlaylistId = '';
+  var currentTracks = [];
+  var oembedTimer = null;
 
   function changeRepeat(delta) {
     repeatCount = Math.max(1, Math.min(99, repeatCount + delta));
@@ -411,20 +466,116 @@ object WebRemotePage {
     return m ? m[1] : null;
   }
 
+  function isPlaylistOrMix(url) {
+    if (!url) return false;
+    return /[?&]list=[a-zA-Z0-9_-]+/.test(url) ||
+           /start_radio=1/i.test(url) ||
+           /^(RD|PL|OLAK5uy_|UU)[a-zA-Z0-9_-]+$/.test(url.trim());
+  }
+
+  function onAutoPlaylistChange() {
+    var chk = document.getElementById('autoPlaylistChk');
+    var sub = document.getElementById('mixToggleSub');
+    sub.textContent = chk.checked
+      ? 'Tự phát lần lượt các bài trong Mix'
+      : 'Mở trực tiếp bằng app YouTube';
+  }
+
+  function renderPlaylistTracks(tracks, activeIndexOneBased) {
+    var box = document.getElementById('playlistBox');
+    box.innerHTML = '';
+    if (!tracks || tracks.length === 0) {
+      box.classList.remove('show');
+      return;
+    }
+    tracks.forEach(function(t, idx) {
+      var row = document.createElement('div');
+      row.className = 'track-item' + (activeIndexOneBased === (idx + 1) ? ' active' : '');
+      row.onclick = function() { playTrackFromMix(t, idx + 1); };
+
+      var num = document.createElement('span');
+      num.className = 'track-idx';
+      num.textContent = (idx + 1) + '.';
+
+      var name = document.createElement('span');
+      name.className = 'track-name';
+      name.textContent = t.title || t.videoId;
+
+      row.appendChild(num);
+      row.appendChild(name);
+
+      if (t.durationText) {
+        var dur = document.createElement('span');
+        dur.className = 'track-dur';
+        dur.textContent = t.durationText;
+        row.appendChild(dur);
+      }
+      box.appendChild(row);
+    });
+    box.classList.add('show');
+  }
+
+  function playTrackFromMix(track, indexOneBased) {
+    var url = 'https://www.youtube.com/watch?v=' + track.videoId;
+    if (currentPlaylistId) {
+      url += '&list=' + encodeURIComponent(currentPlaylistId);
+      if (currentPlaylistId.indexOf('RD') === 0) url += '&start_radio=1';
+      url += '&index=' + indexOneBased;
+    }
+    fetch('/player/load', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url, repeatCount: 1, autoPlaylist: false })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function() {
+      showToast('Đang mở bài ' + indexOneBased + ': ' + (track.title || track.videoId));
+      renderPlaylistTracks(currentTracks, indexOneBased);
+    })
+    .catch(function() { showToast('Lỗi gửi lệnh'); });
+  }
+
   function onUrlInput(val) {
     var titleEl = document.getElementById('videoTitle');
+    var mixRow = document.getElementById('mixToggleRow');
+    var box = document.getElementById('playlistBox');
     titleEl.style.display = 'none';
     titleEl.textContent = '';
-    if (!val || !extractVideoId(val)) return;
-    fetch('/api/oembed?url=' + encodeURIComponent(val.trim()))
-      .then(function(r) { return r.json(); })
-      .then(function(d) {
-        if (d && d.title) {
-          titleEl.textContent = '🎬 ' + d.title;
-          titleEl.style.display = 'block';
-        }
-      })
-      .catch(function() {});
+    currentPlaylistId = '';
+    currentTracks = [];
+    box.classList.remove('show');
+    box.innerHTML = '';
+
+    var looksPlaylist = isPlaylistOrMix(val);
+    if (looksPlaylist) {
+      mixRow.classList.add('show');
+    } else {
+      mixRow.classList.remove('show');
+    }
+
+    if (!val || (!extractVideoId(val) && !looksPlaylist)) return;
+    if (oembedTimer) clearTimeout(oembedTimer);
+    oembedTimer = setTimeout(function() {
+      fetch('/api/oembed?url=' + encodeURIComponent(val.trim()))
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          if (!d) return;
+          if (d.isPlaylist) {
+            mixRow.classList.add('show');
+            currentPlaylistId = d.playlistId || '';
+            currentTracks = d.tracks || [];
+            var plName = d.playlistTitle || d.title || 'Danh sách kết hợp';
+            var suffix = currentTracks.length > 0 ? (' (' + currentTracks.length + ' bài)') : '';
+            titleEl.textContent = '🎶 ' + plName + suffix;
+            titleEl.style.display = 'block';
+            renderPlaylistTracks(currentTracks, 0);
+          } else if (d.title) {
+            titleEl.textContent = '🎬 ' + d.title;
+            titleEl.style.display = 'block';
+          }
+        })
+        .catch(function() {});
+    }, 220);
   }
 
   function sendVideo() {
@@ -433,18 +584,19 @@ object WebRemotePage {
       showToast('Vui lòng nhập link YouTube');
       return;
     }
+    var autoPl = document.getElementById('autoPlaylistChk').checked;
     fetch('/player/load', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: url, repeatCount: repeatCount })
+      body: JSON.stringify({ url: url, repeatCount: repeatCount, autoPlaylist: autoPl })
     })
     .then(function(r) { return r.json(); })
     .then(function() {
-      var msg = repeatCount > 1
-        ? ('Đã gửi video (lặp ' + repeatCount + ' lần)')
-        : 'Đã gửi video đến máy phát';
+      var msg = isPlaylistOrMix(url)
+        ? ('Đã gửi danh sách kết hợp' + (repeatCount > 1 ? (' (lặp ' + repeatCount + ' lần)') : ''))
+        : (repeatCount > 1 ? ('Đã gửi video (lặp ' + repeatCount + ' lần)') : 'Đã gửi video đến máy phát');
       showToast(msg);
-      setTimeout(refreshStatus, 400);
+      setTimeout(refreshStatus, 500);
     })
     .catch(function() { showToast('Lỗi gửi lệnh'); });
   }
@@ -453,10 +605,10 @@ object WebRemotePage {
     fetch('/player/cancel-repeat', { method: 'POST' })
       .then(function(r) { return r.json(); })
       .then(function() {
-        showToast('Đã dừng lặp clip');
+        showToast('Đã dừng phát lặp / danh sách');
         refreshStatus();
       })
-      .catch(function() { showToast('Lỗi dừng lặp'); });
+      .catch(function() { showToast('Lỗi dừng'); });
   }
 
   function togglePlayPause() {
@@ -498,7 +650,16 @@ object WebRemotePage {
         var repStatus = document.getElementById('repeatStatus');
         var repTotal = d.repeatTotal || 0;
         var repCur = d.repeatCurrent || 0;
-        if (repTotal > 1 && repCur > 0) {
+        var trkTotal = d.trackTotal || 0;
+        var trkCur = d.trackCurrent || 0;
+        if (trkTotal > 0 && trkCur > 0) {
+          var label = 'Đang phát bài ' + trkCur + ' / ' + trkTotal;
+          if (d.currentTrackTitle) label += ': ' + d.currentTrackTitle;
+          if (repTotal > 1 && repCur > 0) label += ' (Lượt ' + repCur + '/' + repTotal + ')';
+          document.getElementById('repeatStatusText').textContent = label;
+          repStatus.classList.add('show');
+          if (currentTracks.length > 0) renderPlaylistTracks(currentTracks, trkCur);
+        } else if (repTotal > 1 && repCur > 0) {
           document.getElementById('repeatStatusText').textContent = 'Đang phát lặp: ' + repCur + ' / ' + repTotal;
           repStatus.classList.add('show');
         } else {

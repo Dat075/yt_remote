@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yourname.remotecontrol.model.Device
 import com.yourname.remotecontrol.service.YouTubeHelper
+import com.yourname.remotecontrol.service.YouTubeLinkInfo
 import com.yourname.remotecontrol.ui.theme.*
 import com.yourname.remotecontrol.viewmodel.DeviceViewModel
 
@@ -46,27 +47,32 @@ fun RemoteControlScreen(
 ) {
     val isConnected by viewModel.isConnected.collectAsState()
     var youtubeUrl by remember { mutableStateOf("") }
-    var videoTitle by remember { mutableStateOf("") }
+    var linkInfo by remember { mutableStateOf<YouTubeLinkInfo?>(null) }
     var repeatCount by remember { mutableIntStateOf(1) }
-    var activeRepeatSent by remember { mutableIntStateOf(1) }
+    var autoPlaylist by remember { mutableStateOf(true) }
+    var activeStoppable by remember { mutableStateOf(false) }
     var isPlayPauseActive by remember { mutableStateOf(false) }
     var volume by remember { mutableIntStateOf(75) }
     val focusManager = LocalFocusManager.current
+    val isMixOrPlaylist = remember(youtubeUrl, linkInfo) {
+        linkInfo?.isPlaylist == true || YouTubeHelper.isPlaylistOrMix(youtubeUrl)
+    }
 
     val sendVideo = sendVideo@{
         val url = youtubeUrl.trim()
         if (url.isEmpty()) return@sendVideo
-        viewModel.sendLoadVideo(url, repeatCount)
-        activeRepeatSent = repeatCount
+        viewModel.sendLoadVideo(url, repeatCount, autoPlaylist)
+        activeStoppable = repeatCount > 1 || (YouTubeHelper.isPlaylistOrMix(url) && autoPlaylist)
         isPlayPauseActive = true
         focusManager.clearFocus()
     }
 
-    // Tự lấy tên video khi dán link YouTube hợp lệ
+    // Tự lấy tên video / danh sách kết hợp khi dán link YouTube hợp lệ
     LaunchedEffect(youtubeUrl) {
-        videoTitle = ""
-        if (youtubeUrl.isNotBlank() && YouTubeHelper.extractVideoId(youtubeUrl) != null) {
-            videoTitle = viewModel.fetchVideoTitle(youtubeUrl.trim()).orEmpty()
+        linkInfo = null
+        val trimmed = youtubeUrl.trim()
+        if (trimmed.isNotBlank() && (YouTubeHelper.extractVideoId(trimmed) != null || YouTubeHelper.isPlaylistOrMix(trimmed))) {
+            linkInfo = viewModel.fetchLinkInfo(trimmed)
         }
     }
 
@@ -218,15 +224,117 @@ fun RemoteControlScreen(
                         )
                     )
 
-                    if (videoTitle.isNotBlank()) {
+                    val displayTitle = linkInfo?.playlistTitle?.takeIf { it.isNotBlank() }
+                        ?: linkInfo?.title?.takeIf { it.isNotBlank() }
+                    if (displayTitle != null || isMixOrPlaylist) {
                         Spacer(modifier = Modifier.height(6.dp))
+                        val trackSuffix = if (linkInfo?.tracks?.isNotEmpty() == true) {
+                            " (${linkInfo!!.tracks.size} bài)"
+                        } else ""
                         Text(
-                            text = "🎬 $videoTitle",
+                            text = if (isMixOrPlaylist) {
+                                "🎶 ${displayTitle ?: "Danh sách kết hợp"}$trackSuffix"
+                            } else {
+                                "🎬 $displayTitle"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = PurplePrimary,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+
+                    if (isMixOrPlaylist) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DarkSurfaceVariant.copy(alpha = 0.5f))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Tự chuyển bài theo danh sách",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = WhiteText
+                                )
+                                Text(
+                                    text = if (autoPlaylist) "Tự phát lần lượt các bài trong Mix" else "Mở trực tiếp bằng app YouTube",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WhiteTextTertiary
+                                )
+                            }
+                            Switch(
+                                checked = autoPlaylist,
+                                onCheckedChange = { autoPlaylist = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = WhiteText,
+                                    checkedTrackColor = PurplePrimary
+                                )
+                            )
+                        }
+
+                        val tracks = linkInfo?.tracks.orEmpty()
+                        if (tracks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 170.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(DarkBackground.copy(alpha = 0.65f))
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                tracks.forEachIndexed { idx, track ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val trackUrl = YouTubeHelper.buildTrackUrl(
+                                                    videoId = track.videoId,
+                                                    playlistId = linkInfo?.playlistId,
+                                                    indexOneBased = idx + 1
+                                                )
+                                                viewModel.sendLoadVideo(trackUrl, 1, false)
+                                                activeStoppable = false
+                                                isPlayPauseActive = true
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${idx + 1}.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = WhiteTextTertiary,
+                                            modifier = Modifier.width(24.dp)
+                                        )
+                                        Text(
+                                            text = track.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = WhiteText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (track.durationText.isNotBlank()) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = track.durationText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = WhiteTextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -341,12 +449,12 @@ fun RemoteControlScreen(
                         )
                     }
 
-                    if (activeRepeatSent > 1) {
+                    if (activeStoppable) {
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = {
                                 viewModel.sendCancelRepeat()
-                                activeRepeatSent = 1
+                                activeStoppable = false
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -357,7 +465,7 @@ fun RemoteControlScreen(
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Dừng lặp clip ($activeRepeatSent lần)", style = MaterialTheme.typography.labelLarge)
+                            Text("Dừng lặp / danh sách", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }

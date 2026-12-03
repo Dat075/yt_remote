@@ -13,8 +13,9 @@
   - Tích hợp sẵn HTTP server (`NanoHTTPD`) trong Foreground Service tại cổng mặc định `8765` (tự chuyển sang `8768`, `8769`, `8770`, `8888` hoặc cổng trống nếu bị chiếm).
   - Mở địa chỉ `http://<IP-nội-bộ>:<cổng>` trên trình duyệt cùng Wi-Fi để điều khiển mà không cần cài thêm phần mềm trên máy tính.
 - **Điều khiển YouTube & Media**
-  - Dán link YouTube (`youtu.be/...`, `?v=...`, `/shorts/...`, `/embed/...`, hoặc Video ID 11 ký tự), tự động tra cứu tiêu đề qua YouTube oEmbed.
-  - Chọn **số lần lặp lại clip** bằng nút `+` / `-` (mặc định `1` lần, tối đa `99` lần) trên cả app Android và Web Remote; hỗ trợ **Dừng lặp** bất kỳ lúc nào. Máy nhận tự lấy thời lượng video (`approxDurationMs` / `lengthSeconds`) để hẹn giờ phát lại từ đầu (`t=0s`).
+  - Dán link YouTube (`youtu.be/...`, `?v=...`, `/shorts/...`, `/embed/...`, Video ID 11 ký tự) hoặc **link danh sách kết hợp / danh sách phát** (ví dụ `watch?v=...&list=RD...&start_radio=1`, `playlist?list=...`), tự động tra cứu tiêu đề và danh sách bài hát trong Mix.
+  - Khi dán link **danh sách kết hợp (Mix)**, ứng dụng hiển thị toàn bộ danh sách bài để chọn phát trực tiếp từng bài và có tùy chọn **Tự chuyển bài theo danh sách** (tự động phát lần lượt từng bài ngay cả khi app YouTube không tự nạp hàng đợi `RD`).
+  - Chọn **số lần lặp lại clip / danh sách** bằng nút `+` / `-` (mặc định `1` lần, tối đa `99` lần) trên cả app Android và Web Remote; hỗ trợ **Dừng lặp / danh sách** bất kỳ lúc nào. Máy nhận tự lấy thời lượng video (`approxDurationMs` / `lengthSeconds`) để hẹn giờ phát lại từ đầu (`t=0s`).
   - Gửi video sang máy phát để tự động bật màn hình và mở bằng ứng dụng mặc định trên thiết bị nhận (YouTube, ReVanced, trình duyệt...).
   - Điều khiển phát: **Trước**, **Phát / Tạm dừng**, **Tiếp** (qua `AudioManager.dispatchMediaKeyEvent`).
   - Chọn nhanh mức âm lượng nhạc (`STREAM_MUSIC`): `75%`, `80%`, `85%`, `90%`, `100%`.
@@ -87,7 +88,7 @@
 | Kênh | Cổng mặc định | Mục đích |
 | :--- | :--- | :--- |
 | **UDP Broadcast** | `8766` | Quảng bá `deviceId`, `deviceName`, `port` mỗi 3 giây và tự dọn thiết bị quá 10 giây không phản hồi. |
-| **TCP Socket** | `9091` | Nhận lệnh JSON theo từng dòng từ app Android khác (`YOUTUBE`, `CANCEL_REPEAT`, `PLAY_PAUSE`, `PAUSE_YOUTUBE`, `PREVIOUS`, `NEXT`, `OPEN_APP`, `VOLUME`, `LOCK_SCREEN`). |
+| **TCP Socket** | `9091` | Nhận lệnh JSON theo từng dòng từ app Android khác (`YOUTUBE` với `youtubeUrl`/`repeatCount`/`autoPlaylist`, `CANCEL_REPEAT`, `PLAY_PAUSE`, `PAUSE_YOUTUBE`, `PREVIOUS`, `NEXT`, `OPEN_APP`, `VOLUME`, `LOCK_SCREEN`). |
 | **HTTP (NanoHTTPD)** | `8765` | Phục vụ giao diện Web Remote và REST API cho trình duyệt / ghép đôi thiết bị. |
 
 ### Các endpoint HTTP chính
@@ -95,11 +96,11 @@
 - `GET /`, `/index.html`: Trả về giao diện Web Remote (`WebRemotePage`).
 - `GET /icon.png`, `/favicon.ico`: Trả về biểu tượng ứng dụng.
 - `GET /ping`: Kiểm tra thiết bị đang hoạt động.
-- `GET /api/status`: Trả về trạng thái, tên máy, IP nội bộ, cổng HTTP hiện tại, `repeatCurrent` và `repeatTotal`.
-- `GET /api/oembed?url=...`: Tra cứu tiêu đề video YouTube.
+- `GET /api/status`: Trả về trạng thái, tên máy, IP nội bộ, cổng HTTP hiện tại, trạng thái lặp (`repeatCurrent`, `repeatTotal`) và trạng thái danh sách (`playlistTitle`, `trackCurrent`, `trackTotal`, `currentTrackTitle`).
+- `GET /api/oembed?url=...`: Tra cứu tiêu đề video hoặc danh sách kết hợp/playlist YouTube (`isPlaylist`, `playlistId`, `playlistTitle`, `tracks`).
 - `POST /pair?name=...`: Thông báo ghép đôi từ thiết bị khác.
-- `POST /player/load`: Mở link YouTube (`url` và `repeatCount` từ `1`–`99`, mặc định `1`, qua query hoặc JSON body).
-- `POST /player/cancel-repeat`: Dừng chu trình phát lặp lại hiện tại.
+- `POST /player/load`: Mở link YouTube (`url`, `repeatCount` từ `1`–`99` mặc định `1`, và `autoPlaylist` mặc định `true` qua query hoặc JSON body).
+- `POST /player/cancel-repeat`: Dừng chu trình phát lặp lại hoặc tự chuyển bài theo danh sách hiện tại.
 - `POST /player/play-pause`, `/player/previous`, `/player/next`: Gửi phím điều khiển media.
 - `POST /player/volume`: Đặt âm lượng (`volume` từ `0` đến `100`).
 - `POST /api/open-app`: Đánh thức màn hình và mở ứng dụng về màn hình chính.
@@ -116,10 +117,11 @@
 3. **Chọn cách điều khiển**:
    - **Từ trình duyệt PC**: Mở URL hiển thị trên thẻ *Web Remote* (dạng `http://<IP>:<cổng>`).
    - **Từ điện thoại Android khác**: Mở app trên cả hai máy, chọn thiết bị xuất hiện trong danh sách để ghép đôi.
-4. **Phát & lặp lại clip YouTube**:
-   - Dán link YouTube vào ô nhập.
+4. **Phát video, danh sách kết hợp (Mix) & lặp lại clip**:
+   - Dán link YouTube đơn lẻ hoặc link danh sách kết hợp/playlist (ví dụ `https://www.youtube.com/watch?v=...&list=RD...&start_radio=1`) vào ô nhập.
+   - Nếu là Mix/Playlist, giao diện hiển thị tên danh sách, các bài hát bên trong (có thể bấm trực tiếp vào từng bài để phát ngay) và công tắc **Tự chuyển bài theo danh sách**.
    - Dùng nút `-` / `+` ở mục **Số lần lặp** để chọn số lượt phát (`1` mặc định, tối đa `99`).
-   - Nhấn **Gửi đến máy phát** (có thể nhấn **Dừng lặp** bất kỳ lúc nào nếu muốn hủy các lượt lặp còn lại).
+   - Nhấn **Gửi đến máy phát** (có thể nhấn **Dừng** / **Dừng lặp / danh sách** bất kỳ lúc nào nếu muốn hủy các bài hoặc lượt lặp còn lại).
 
 ---
 

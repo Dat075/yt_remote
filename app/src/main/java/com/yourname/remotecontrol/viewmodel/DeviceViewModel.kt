@@ -9,6 +9,7 @@ import com.yourname.remotecontrol.service.CommandClient
 import com.yourname.remotecontrol.service.RemoteCommand
 import com.yourname.remotecontrol.service.RemoteControlService
 import com.yourname.remotecontrol.service.YouTubeHelper
+import com.yourname.remotecontrol.service.YouTubeLinkInfo
 import com.yourname.remotecontrol.update.AppUpdateManager
 import com.yourname.remotecontrol.update.UpdateInfo
 import com.yourname.remotecontrol.update.UpdateUiState
@@ -128,17 +129,27 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     // ==================== Gửi lệnh ====================
 
-    fun sendLoadVideo(url: String, repeatCount: Int = 1) {
+    fun sendLoadVideo(
+        url: String,
+        repeatCount: Int = 1,
+        autoPlaylist: Boolean = true
+    ) {
         val device = _pairedDevice.value ?: run {
             showToast("Chưa ghép đôi với thiết bị nào")
             return
         }
         val count = repeatCount.coerceIn(1, 99)
-        val msg = if (count > 1) "Đã gửi video (lặp $count lần)" else "Đã gửi video"
-        launchCommand(device, msg) { commandClient.loadVideo(it, url, count) }
+        val isPlaylist = YouTubeHelper.isPlaylistOrMix(url)
+        val msg = when {
+            isPlaylist && count > 1 -> "Đã gửi danh sách (lặp $count lần)"
+            isPlaylist -> "Đã gửi danh sách kết hợp"
+            count > 1 -> "Đã gửi video (lặp $count lần)"
+            else -> "Đã gửi video"
+        }
+        launchCommand(device, msg) { commandClient.loadVideo(it, url, count, autoPlaylist) }
     }
 
-    fun sendCancelRepeat() = launchCommand(successMessage = "Đã dừng lặp clip") { commandClient.cancelRepeat(it) }
+    fun sendCancelRepeat() = launchCommand(successMessage = "Đã dừng phát lặp / danh sách") { commandClient.cancelRepeat(it) }
 
     fun sendNext() = launchCommand { commandClient.next(it) }
     fun sendPrevious() = launchCommand { commandClient.previous(it) }
@@ -171,6 +182,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun fetchVideoTitle(url: String): String? = withContext(Dispatchers.IO) {
         YouTubeHelper.fetchVideoTitle(url)
+    }
+
+    suspend fun fetchLinkInfo(url: String): YouTubeLinkInfo = withContext(Dispatchers.IO) {
+        YouTubeHelper.fetchLinkInfo(url)
     }
 
     // ==================== Tự động cập nhật APK ====================

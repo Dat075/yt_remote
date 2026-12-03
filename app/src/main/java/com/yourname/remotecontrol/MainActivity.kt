@@ -210,16 +210,11 @@ class MainActivity : ComponentActivity() {
                 // Mở bằng app MẶC ĐỊNH của máy (YouTube / ReVanced / trình duyệt...)
                 // KHÔNG hardcode gói com.google.android.youtube
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 try {
                     startActivity(intent)
-                } catch (e: Exception) {
-                    val fb = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    try { startActivity(fb) } catch (_: Exception) {}
-                }
+                } catch (_: Exception) {}
             }, 500)
         }
     }

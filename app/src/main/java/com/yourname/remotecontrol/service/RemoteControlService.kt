@@ -29,6 +29,7 @@ import fi.iki.elonen.NanoHTTPD.Response
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
@@ -57,7 +58,11 @@ data class ServiceState(
     val isWebServerRunning: Boolean = false,
     val webServerError: String? = null,
     val repeatCurrent: Int = 0,
-    val repeatTotal: Int = 0
+    val repeatTotal: Int = 0,
+    val playlistTitle: String = "",
+    val trackCurrent: Int = 0,
+    val trackTotal: Int = 0,
+    val currentTrackTitle: String = ""
 )
 
 class RemoteControlService : Service() {
@@ -237,19 +242,46 @@ class RemoteControlService : Service() {
                     )
                     "/icon.png", "/favicon.ico" -> handleIcon()
                     "/ping" -> json(JSONObject().put("status", "ok").put("device", Build.MODEL))
-                    "/api/status" -> json(
-                        JSONObject()
-                            .put("status", "ok")
-                            .put("device", Build.MODEL)
-                            .put("host", getLocalIp() ?: "")
-                            .put("port", activeHttpPort)
-                            .put("repeatCurrent", currentState.value.repeatCurrent)
-                            .put("repeatTotal", currentState.value.repeatTotal)
-                    )
+                    "/api/status" -> {
+                        val s = currentState.value
+                        json(
+                            JSONObject()
+                                .put("status", "ok")
+                                .put("device", Build.MODEL)
+                                .put("host", getLocalIp() ?: "")
+                                .put("port", activeHttpPort)
+                                .put("repeatCurrent", s.repeatCurrent)
+                                .put("repeatTotal", s.repeatTotal)
+                                .put("playlistTitle", s.playlistTitle)
+                                .put("trackCurrent", s.trackCurrent)
+                                .put("trackTotal", s.trackTotal)
+                                .put("currentTrackTitle", s.currentTrackTitle)
+                        )
+                    }
                     "/api/oembed" -> {
                         val target = session.parameters["url"]?.firstOrNull().orEmpty()
-                        val title = if (target.isNotBlank()) YouTubeHelper.fetchVideoTitle(target).orEmpty() else ""
-                        json(JSONObject().put("title", title))
+                        if (target.isBlank()) {
+                            json(JSONObject().put("title", ""))
+                        } else {
+                            val info = YouTubeHelper.fetchLinkInfo(target)
+                            val tracksArr = JSONArray()
+                            info.tracks.forEach { t ->
+                                tracksArr.put(
+                                    JSONObject()
+                                        .put("videoId", t.videoId)
+                                        .put("title", t.title)
+                                        .put("durationText", t.durationText)
+                                )
+                            }
+                            json(
+                                JSONObject()
+                                    .put("title", info.title.orEmpty())
+                                    .put("isPlaylist", info.isPlaylist)
+                                    .put("playlistId", info.playlistId.orEmpty())
+                                    .put("playlistTitle", info.playlistTitle.orEmpty())
+                                    .put("tracks", tracksArr)
+                            )
+                        }
                     }
                     "/api/open-app" -> {
                         mainHandler.post { openAppHome() }
@@ -357,12 +389,16 @@ class RemoteControlService : Service() {
                 ?: bodyJson?.optInt("repeatCount", 1)
                 ?: 1
         ).coerceIn(1, 99)
-        handleYoutubeRequest(url, repeatCount)
+        val autoPlaylist = session.parameters["autoPlaylist"]?.firstOrNull()?.toBooleanStrictOrNull()
+            ?: bodyJson?.optBoolean("autoPlaylist", true)
+            ?: true
+        handleYoutubeRequest(url, repeatCount, autoPlaylist)
         return json(
             JSONObject()
                 .put("status", "ok")
                 .put("url", url)
                 .put("repeatCount", repeatCount)
+                .put("autoPlaylist", autoPlaylist)
         )
     }
 
@@ -411,8 +447,9 @@ class RemoteControlService : Service() {
                         "YOUTUBE" -> {
                             val url = json.optString("youtubeUrl", "")
                             val repeatCount = json.optInt("repeatCount", 1).coerceIn(1, 99)
+                            val autoPlaylist = json.optBoolean("autoPlaylist", true)
                             if (url.isNotEmpty()) {
-                                handleYoutubeRequest(url, repeatCount)
+                                handleYoutubeRequest(url, repeatCount, autoPlaylist)
                             }
                         }
                         "CANCEL_REPEAT" -> cancelRepeatPlayback()
@@ -439,20 +476,74 @@ class RemoteControlService : Service() {
 
     // ==================== Device Actions ====================
 
-    private fun handleYoutubeRequest(url: String, repeatCount: Int) {
+    private fun handleYoutubeRequest(url: String, repeatCount: Int, autoPlaylist: Boolean = true) {
         val count = repeatCount.coerceIn(1, 99)
         cancelRepeatPlayback()
 
-        val initialUrl = normalizePlayableUrl(url)
+        val initialUrl = YouTubeHelper.normalizeYouTubeUrl(url)
         mainHandler.post { openYouTube(initialUrl) }
         commandEvents.tryEmit(RemoteCommand.LoadVideo(initialUrl, count))
 
-        if (count <= 1) return
+        val isPlaylist = YouTubeHelper.isPlaylistOrMix(initialUrl)
+        if (!isPlaylist && count <= 1) return
+        if (isPlaylist && !autoPlaylist && count <= 1) return
 
         val seqId = ++repeatSequenceId
-        updateState { it.copy(repeatCurrent = 1, repeatTotal = count) }
         repeatJob = serviceScope.launch(Dispatchers.IO) {
             try {
+                if (isPlaylist && autoPlaylist) {
+                    val linkInfo = YouTubeHelper.fetchLinkInfo(initialUrl)
+                    val tracks = linkInfo.tracks
+                    if (tracks.isNotEmpty()) {
+                        val currentVideoId = YouTubeHelper.extractVideoId(initialUrl)
+                        val startIdx = tracks.indexOfFirst { it.videoId == currentVideoId }.let { if (it >= 0) it else 0 }
+                        val plTitle = linkInfo.playlistTitle ?: "Danh sách kết hợp"
+
+                        for (round in 1..count) {
+                            val fromIdx = if (round == 1) startIdx else 0
+                            for (idx in fromIdx until tracks.size) {
+                                if (!isActive) return@launch
+                                val track = tracks[idx]
+                                updateState {
+                                    it.copy(
+                                        repeatCurrent = if (count > 1) round else 0,
+                                        repeatTotal = if (count > 1) count else 0,
+                                        playlistTitle = plTitle,
+                                        trackCurrent = idx + 1,
+                                        trackTotal = tracks.size,
+                                        currentTrackTitle = track.title
+                                    )
+                                }
+
+                                if (!(round == 1 && idx == startIdx)) {
+                                    toastMessages.tryEmit("Phát (${idx + 1}/${tracks.size}): ${track.title}")
+                                    val nextUrl = YouTubeHelper.buildTrackUrl(
+                                        videoId = track.videoId,
+                                        playlistId = linkInfo.playlistId,
+                                        indexOneBased = idx + 1,
+                                        startFromBeginning = true
+                                    )
+                                    mainHandler.post { openYouTube(nextUrl) }
+                                }
+
+                                val durationMs = track.durationMs
+                                    ?: YouTubeHelper.fetchVideoDurationMs(track.videoId)
+                                if (durationMs == null || durationMs <= 0L) {
+                                    toastMessages.tryEmit("Không lấy được thời lượng bài, dừng tự chuyển bài")
+                                    return@launch
+                                }
+                                delay(durationMs + 3500L)
+                            }
+                        }
+                        return@launch
+                    } else if (count <= 1) {
+                        return@launch
+                    }
+                }
+
+                if (count <= 1) return@launch
+
+                updateState { it.copy(repeatCurrent = 1, repeatTotal = count) }
                 val durationMs = YouTubeHelper.fetchVideoDurationMs(initialUrl)
                 if (durationMs == null || durationMs <= 0L) {
                     toastMessages.tryEmit("Không lấy được thời lượng clip, chỉ phát 1 lần")
@@ -475,7 +566,16 @@ class RemoteControlService : Service() {
                 delay(cycleWaitMs)
             } finally {
                 if (repeatSequenceId == seqId) {
-                    updateState { it.copy(repeatCurrent = 0, repeatTotal = 0) }
+                    updateState {
+                        it.copy(
+                            repeatCurrent = 0,
+                            repeatTotal = 0,
+                            playlistTitle = "",
+                            trackCurrent = 0,
+                            trackTotal = 0,
+                            currentTrackTitle = ""
+                        )
+                    }
                 }
             }
         }
@@ -485,20 +585,19 @@ class RemoteControlService : Service() {
         repeatSequenceId++
         repeatJob?.cancel()
         repeatJob = null
-        if (currentState.value.repeatCurrent != 0 || currentState.value.repeatTotal != 0) {
-            updateState { it.copy(repeatCurrent = 0, repeatTotal = 0) }
-        }
-    }
-
-    private fun normalizePlayableUrl(url: String): String {
-        val trimmed = url.trim()
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-            val videoId = YouTubeHelper.extractVideoId(trimmed)
-            if (videoId != null) {
-                return "https://www.youtube.com/watch?v=$videoId"
+        val s = currentState.value
+        if (s.repeatCurrent != 0 || s.repeatTotal != 0 || s.trackTotal != 0 || s.playlistTitle.isNotEmpty()) {
+            updateState {
+                it.copy(
+                    repeatCurrent = 0,
+                    repeatTotal = 0,
+                    playlistTitle = "",
+                    trackCurrent = 0,
+                    trackTotal = 0,
+                    currentTrackTitle = ""
+                )
             }
         }
-        return trimmed
     }
 
     private fun openYouTube(url: String) {
