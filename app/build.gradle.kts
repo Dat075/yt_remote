@@ -3,6 +3,29 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+fun bumpVersionName(current: String): String {
+    val parts = current.trim().split(".").toMutableList()
+    val lastIdx = parts.lastIndex
+    val lastNum = if (lastIdx >= 0) parts[lastIdx].toIntOrNull() else null
+    return if (lastNum != null) {
+        parts[lastIdx] = (lastNum + 1).toString()
+        parts.joinToString(".")
+    } else {
+        "$current.1"
+    }
+}
+
+val requestedTasks = gradle.startParameter.taskNames
+val isApkOrBundleBuild = requestedTasks.any {
+    it.contains("assemble", ignoreCase = true) || it.contains("bundle", ignoreCase = true)
+}
+val skipAutoVersionBump = project.hasProperty("skipAutoVersionBump")
+val shouldAutoBumpVersion = isApkOrBundleBuild && !skipAutoVersionBump
+
+var resolvedVersionCode = 0
+var resolvedVersionName = ""
+var versionPersistedThisBuild = false
+
 android {
     namespace = "com.yourname.remotecontrol"
     compileSdk = 34
@@ -13,6 +36,13 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "1.1"
+
+        if (shouldAutoBumpVersion) {
+            versionCode = (versionCode ?: 1) + 1
+            versionName = bumpVersionName(versionName ?: "1.0")
+        }
+        resolvedVersionCode = versionCode ?: 1
+        resolvedVersionName = versionName ?: "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -78,4 +108,83 @@ dependencies {
     implementation(libs.okhttp)
 
     debugImplementation(libs.androidx.ui.tooling)
+}
+
+fun persistBumpedVersion(
+    gradleFile: java.io.File,
+    versionJsonFile: java.io.File,
+    newCode: Int,
+    newName: String,
+    syncVersionJson: Boolean
+) {
+    if (!versionPersistedThisBuild) {
+        val original = gradleFile.readText(Charsets.UTF_8)
+        var updated = original.replaceFirst(
+            Regex("""\bversionCode\s*=\s*\d+"""),
+            "versionCode = $newCode"
+        )
+        updated = updated.replaceFirst(
+            Regex("""\bversionName\s*=\s*"[^"]+""""),
+            """versionName = "$newName""""
+        )
+        if (updated != original) {
+            gradleFile.writeText(updated, Charsets.UTF_8)
+        }
+        versionPersistedThisBuild = true
+    }
+
+    if (syncVersionJson && versionJsonFile.exists()) {
+        val jsonOriginal = versionJsonFile.readText(Charsets.UTF_8)
+        var jsonUpdated = jsonOriginal.replaceFirst(
+            Regex(""""versionCode"\s*:\s*\d+"""),
+            """"versionCode": $newCode"""
+        )
+        jsonUpdated = jsonUpdated.replaceFirst(
+            Regex(""""versionName"\s*:\s*"[^"]+""""),
+            """"versionName": "$newName""""
+        )
+        if (jsonUpdated != jsonOriginal) {
+            versionJsonFile.writeText(jsonUpdated, Charsets.UTF_8)
+        }
+    }
+}
+
+afterEvaluate {
+    if (shouldAutoBumpVersion) {
+        val gradleFile = project.buildFile
+        val versionJsonFile = rootProject.file("update/version.json")
+        val targetUpdateApk = rootProject.file("update/app-release.apk")
+        val builtReleaseApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+
+        tasks.matching { it.name == "assembleDebug" }.configureEach {
+            doLast {
+                persistBumpedVersion(
+                    gradleFile = gradleFile,
+                    versionJsonFile = versionJsonFile,
+                    newCode = resolvedVersionCode,
+                    newName = resolvedVersionName,
+                    syncVersionJson = false
+                )
+                logger.lifecycle("Auto-bumped version -> v$resolvedVersionName (versionCode=$resolvedVersionCode)")
+            }
+        }
+
+        tasks.matching { it.name == "assembleRelease" }.configureEach {
+            doLast {
+                persistBumpedVersion(
+                    gradleFile = gradleFile,
+                    versionJsonFile = versionJsonFile,
+                    newCode = resolvedVersionCode,
+                    newName = resolvedVersionName,
+                    syncVersionJson = true
+                )
+                val apkFile = builtReleaseApk.get().asFile
+                if (apkFile.exists()) {
+                    targetUpdateApk.parentFile.mkdirs()
+                    apkFile.copyTo(targetUpdateApk, overwrite = true)
+                }
+                logger.lifecycle("Auto-bumped release -> v$resolvedVersionName (versionCode=$resolvedVersionCode)")
+            }
+        }
+    }
 }

@@ -15,8 +15,8 @@ if (-not $env:ANDROID_HOME -and (Test-Path "C:\Android")) {
 $GradleFile = Join-Path $RootDir "app\build.gradle.kts"
 $GradleContent = Get-Content $GradleFile -Raw -Encoding UTF8
 
-$codeMatch = [regex]::Match($GradleContent, 'versionCode\s*=\s*(\d+)')
-$nameMatch = [regex]::Match($GradleContent, 'versionName\s*=\s*"([^"]+)"')
+$codeMatch = [regex]::Match($GradleContent, '\bversionCode\s*=\s*(\d+)')
+$nameMatch = [regex]::Match($GradleContent, '\bversionName\s*=\s*"([^"]+)"')
 
 $currentCode = if ($codeMatch.Success) { [int]$codeMatch.Groups[1].Value } else { 1 }
 $currentName = if ($nameMatch.Success) { $nameMatch.Groups[1].Value } else { "1.0" }
@@ -39,15 +39,15 @@ $newName = if ([string]::IsNullOrWhiteSpace($inputName)) { $defaultNextName } el
 $inputChangelog = Read-Host "Nhap ghi chu cap nhat / changelog (Enter = bo qua)"
 $changelog = if ($null -eq $inputChangelog) { "" } else { $inputChangelog.Trim() }
 
-$updatedGradle = [regex]::Replace($GradleContent, 'versionCode\s*=\s*\d+', "versionCode = $newCode")
-$updatedGradle = [regex]::Replace($updatedGradle, 'versionName\s*=\s*"[^"]+"', "versionName = `"$newName`"")
+$updatedGradle = [regex]::Replace($GradleContent, '\bversionCode\s*=\s*\d+', "versionCode = $newCode")
+$updatedGradle = [regex]::Replace($updatedGradle, '\bversionName\s*=\s*"[^"]+"', "versionName = `"$newName`"")
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($GradleFile, $updatedGradle, $utf8NoBom)
 
 Write-Host ""
 Write-Host "Dang build APK release (nhe ~3 MB)..." -ForegroundColor Yellow
-& "$RootDir\gradlew.bat" assembleRelease
+& "$RootDir\gradlew.bat" assembleRelease -PskipAutoVersionBump=true
 if ($LASTEXITCODE -ne 0) {
     throw "Build APK that bai (exit code $LASTEXITCODE)"
 }

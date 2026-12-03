@@ -155,17 +155,24 @@ Trên Windows (PowerShell / CMD):
 
 # Build bản Release (đã bật R8 minify & shrink resources, ký bằng debug keystore)
 .\gradlew.bat assembleRelease
+
+# Build Release mà không tự động tăng version
+.\gradlew.bat assembleRelease -PskipAutoVersionBump
 ```
 
 Trên Linux / macOS:
 
 ```bash
 ./gradlew assembleDebug
+./gradlew assembleRelease
+./gradlew assembleRelease -PskipAutoVersionBump
 ```
 
 File APK đầu ra:
 - Debug: `app/build/outputs/apk/debug/app-debug.apk`
 - Release: `app/build/outputs/apk/release/app-release.apk`
+
+> **Tự động tăng version**: Khi chạy `assembleRelease` hoặc `assembleBundle` mà không dùng `-PskipAutoVersionBump`, Gradle sẽ tự động tăng `versionCode` (+1) và `versionName` (tăng phần cuối, ví dụ `1.1` → `1.2`) trong `app/build.gradle.kts` trước khi build. Dùng cờ `-PskipAutoVersionBump` nếu muốn giữ nguyên version.
 
 > Repo cũng có sẵn workflow CI tại [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) để tự động build Debug APK và tải lên artifact khi push/PR vào nhánh `main` hoặc `master`.
 
