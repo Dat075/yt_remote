@@ -3,6 +3,9 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+import java.io.File
+import java.util.Locale
+
 fun bumpVersionName(current: String): String {
     val parts = current.trim().split(".").toMutableList()
     val lastIdx = parts.lastIndex
@@ -34,8 +37,8 @@ android {
         applicationId = "com.yourname.remotecontrol"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         if (shouldAutoBumpVersion) {
             versionCode = (versionCode ?: 1) + 1
@@ -111,8 +114,8 @@ dependencies {
 }
 
 fun persistBumpedVersion(
-    gradleFile: java.io.File,
-    versionJsonFile: java.io.File,
+    gradleFile: File,
+    versionJsonFile: File,
     newCode: Int,
     newName: String,
     syncVersionJson: Boolean
@@ -149,10 +152,56 @@ fun persistBumpedVersion(
     }
 }
 
+fun syncReadmeLatestRelease(
+    readmeFile: File,
+    versionJsonFile: File,
+    newCode: Int,
+    newName: String,
+    apkFile: File
+) {
+    if (!readmeFile.exists()) return
+    val content = readmeFile.readText(Charsets.UTF_8)
+    val startMarker = "<!-- LATEST_RELEASE_START -->"
+    val endMarker = "<!-- LATEST_RELEASE_END -->"
+    val startIdx = content.indexOf(startMarker)
+    val endIdx = content.indexOf(endMarker)
+    if (startIdx < 0 || endIdx <= startIdx) return
+
+    val sizeMb = if (apkFile.exists()) {
+        String.format(Locale.US, "%.2f MB", apkFile.length() / (1024.0 * 1024.0))
+    } else {
+        "N/A"
+    }
+    var changelog = ""
+    if (versionJsonFile.exists()) {
+        val jsonText = versionJsonFile.readText(Charsets.UTF_8)
+        changelog = Regex(""""changelog"\s*:\s*"((?:\\.|[^"\\])*)"""")
+            .find(jsonText)?.groupValues?.get(1)
+            ?.replace("\\\"", "\"")
+            ?.replace("\\n", " ")
+            .orEmpty()
+    }
+    val changelogLine = if (changelog.isNotBlank()) "\n- **Thay đổi**: $changelog" else ""
+    val block = """
+        |$startMarker
+        |## Phiên bản mới nhất
+        |
+        |- **Version**: `v$newName` (`versionCode = $newCode`)
+        |- **APK Release**: [update/app-release.apk](update/app-release.apk) (`$sizeMb`)$changelogLine
+        |$endMarker
+    """.trimMargin()
+
+    val updated = content.substring(0, startIdx) + block + content.substring(endIdx + endMarker.length)
+    if (updated != content) {
+        readmeFile.writeText(updated, Charsets.UTF_8)
+    }
+}
+
 afterEvaluate {
     if (shouldAutoBumpVersion) {
         val gradleFile = project.buildFile
         val versionJsonFile = rootProject.file("update/version.json")
+        val readmeFile = rootProject.file("README.md")
         val targetUpdateApk = rootProject.file("update/app-release.apk")
         val builtReleaseApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
 
@@ -183,6 +232,13 @@ afterEvaluate {
                     targetUpdateApk.parentFile.mkdirs()
                     apkFile.copyTo(targetUpdateApk, overwrite = true)
                 }
+                syncReadmeLatestRelease(
+                    readmeFile = readmeFile,
+                    versionJsonFile = versionJsonFile,
+                    newCode = resolvedVersionCode,
+                    newName = resolvedVersionName,
+                    apkFile = targetUpdateApk
+                )
                 logger.lifecycle("Auto-bumped release -> v$resolvedVersionName (versionCode=$resolvedVersionCode)")
             }
         }

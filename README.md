@@ -2,6 +2,14 @@
 
 Ứng dụng Android viết bằng Kotlin & Jetpack Compose cho phép **điều khiển phát YouTube, media, âm lượng và màn hình thiết bị Android từ xa** trong cùng mạng Wi-Fi nội bộ — hỗ trợ điều khiển giữa **hai điện thoại Android** hoặc từ **trình duyệt trên máy tính (Web Remote)**.
 
+<!-- LATEST_RELEASE_START -->
+## Phiên bản mới nhất
+
+- **Version**: `v1.2` (`versionCode = 3`)
+- **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.87 MB`)
+- **Thay đổi**: 1.2: Hỗ trợ mở và tự chuyển bài danh sách kết hợp (YouTube Mix/Playlist); chọn số lần lặp clip (1-99) và tự động tăng version khi build.
+<!-- LATEST_RELEASE_END -->
+
 ---
 
 ## Tính năng chính
@@ -172,7 +180,7 @@ File APK đầu ra:
 - Debug: `app/build/outputs/apk/debug/app-debug.apk`
 - Release: `app/build/outputs/apk/release/app-release.apk`
 
-> **Tự động tăng version**: Khi chạy `assembleRelease` hoặc `assembleBundle` mà không dùng `-PskipAutoVersionBump`, Gradle sẽ tự động tăng `versionCode` (+1) và `versionName` (tăng phần cuối, ví dụ `1.1` → `1.2`) trong `app/build.gradle.kts` trước khi build. Dùng cờ `-PskipAutoVersionBump` nếu muốn giữ nguyên version.
+> **Tự động tăng phiên bản khi build**: Mỗi lần build `assembleDebug`, `assembleRelease` hoặc `bundle*` thành công, Gradle tự động tăng `versionCode` (`+1`) và `versionName` (tăng số cuối, ví dụ `1.1` → `1.2`) rồi lưu lại vào [app/build.gradle.kts](app/build.gradle.kts); riêng `assembleRelease` đồng thời đồng bộ [update/app-release.apk](update/app-release.apk), [update/version.json](update/version.json) và mục **Phiên bản mới nhất** trong [README.md](README.md). Có thể bỏ qua bằng `-PskipAutoVersionBump=true` (đã tích hợp sẵn trong [publish_update.ps1](update/publish_update.ps1)).
 
 > Repo cũng có sẵn workflow CI tại [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) để tự động build Debug APK và tải lên artifact khi push/PR vào nhánh `main` hoặc `master`.
 
@@ -187,7 +195,7 @@ File APK đầu ra:
 3. Script sẽ tự động:
    - Cập nhật `versionCode` và `versionName` trong `app/build.gradle.kts`.
    - Chạy `gradlew.bat assembleRelease`.
-   - Copy APK sang `update/app-release.apk` và ghi metadata mới vào `update/version.json`.
+   - Copy APK sang `update/app-release.apk`, ghi metadata mới vào `update/version.json` và cập nhật mục **Phiên bản mới nhất** trong `README.md`.
    - Hỏi xác nhận để `git add`, `git commit` và `git push` lên GitHub.
 
 > **Lưu ý**: Nếu đổi repository GitHub, cần cập nhật lại URL `VERSION_JSON_URL` và `DEFAULT_APK_URL` trong [AppUpdateManager.kt](app/src/main/java/com/yourname/remotecontrol/update/AppUpdateManager.kt) cũng như `apkUrl` trong [publish_update.ps1](update/publish_update.ps1).

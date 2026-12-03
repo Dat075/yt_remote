@@ -71,6 +71,25 @@ $VersionPayload = [ordered]@{
 [System.IO.File]::WriteAllText($VersionJsonPath, $VersionPayload + "`n", $utf8NoBom)
 
 $ApkSizeMb = [Math]::Round((Get-Item $TargetApk).Length / 1MB, 2)
+$ApkSizeText = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, "{0:F2} MB", (Get-Item $TargetApk).Length / 1MB)
+
+$ReadmePath = Join-Path $RootDir "README.md"
+if (Test-Path $ReadmePath) {
+    $readmeContent = Get-Content $ReadmePath -Raw -Encoding UTF8
+    $startMarker = "<!-- LATEST_RELEASE_START -->"
+    $endMarker = "<!-- LATEST_RELEASE_END -->"
+    $changelogLine = if (-not [string]::IsNullOrWhiteSpace($changelog)) { "`n- **Thay đổi**: $changelog" } else { "" }
+    $newSection = "$startMarker`n## Phiên bản mới nhất`n`n- **Version**: ``v$newName`` (``versionCode = $newCode``)`n- **APK Release**: [update/app-release.apk](update/app-release.apk) (``$ApkSizeText``)$changelogLine`n$endMarker"
+    $updatedReadme = [regex]::Replace(
+        $readmeContent,
+        "(?s)$([regex]::Escape($startMarker)).*?$([regex]::Escape($endMarker))",
+        [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $newSection }
+    )
+    if ($updatedReadme -ne $readmeContent) {
+        [System.IO.File]::WriteAllText($ReadmePath, $updatedReadme, $utf8NoBom)
+    }
+}
+
 Write-Host ""
 Write-Host "============================================" -ForegroundColor Green
 Write-Host "  HOAN TAT!" -ForegroundColor Green
@@ -82,7 +101,7 @@ Write-Host ""
 
 $pushConfirm = Read-Host "Ban co muon git add, commit va push len GitHub ngay khong? (y/N)"
 if ($pushConfirm -match '^(y|yes)$') {
-    git add "app/build.gradle.kts" "update/version.json" "update/app-release.apk"
+    git add "app/build.gradle.kts" "update/version.json" "update/app-release.apk" "README.md"
     if ($LASTEXITCODE -ne 0) { throw "git add that bai" }
     git commit -m "Release v$newName ($newCode)"
     if ($LASTEXITCODE -ne 0) { throw "git commit that bai" }
