@@ -80,7 +80,14 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             RemoteControlService.commandEvents.collect { command ->
                 when (command) {
                     is RemoteCommand.Paired -> showToast("${command.senderName} đã ghép đôi với bạn!")
-                    is RemoteCommand.LoadVideo -> showToast("Đang mở video...")
+                    is RemoteCommand.LoadVideo -> {
+                        val msg = if (command.repeatCount > 1) {
+                            "Đang mở video (lặp ${command.repeatCount} lần)..."
+                        } else {
+                            "Đang mở video..."
+                        }
+                        showToast(msg)
+                    }
                 }
             }
         }
@@ -121,13 +128,17 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     // ==================== Gửi lệnh ====================
 
-    fun sendLoadVideo(url: String) {
+    fun sendLoadVideo(url: String, repeatCount: Int = 1) {
         val device = _pairedDevice.value ?: run {
             showToast("Chưa ghép đôi với thiết bị nào")
             return
         }
-        launchCommand(device, "Đã gửi video") { commandClient.loadVideo(it, url) }
+        val count = repeatCount.coerceIn(1, 99)
+        val msg = if (count > 1) "Đã gửi video (lặp $count lần)" else "Đã gửi video"
+        launchCommand(device, msg) { commandClient.loadVideo(it, url, count) }
     }
+
+    fun sendCancelRepeat() = launchCommand(successMessage = "Đã dừng lặp clip") { commandClient.cancelRepeat(it) }
 
     fun sendNext() = launchCommand { commandClient.next(it) }
     fun sendPrevious() = launchCommand { commandClient.previous(it) }

@@ -147,6 +147,67 @@ object WebRemotePage {
   }
   .btn-primary:hover { background: var(--purple-dark); }
 
+  .repeat-row {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: rgba(37, 35, 54, 0.65);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .repeat-info { display: flex; flex-direction: column; gap: 2px; }
+  .repeat-title { font-size: 14px; font-weight: 600; color: var(--text); }
+  .repeat-sub { font-size: 12px; color: var(--text-dim); }
+  .repeat-sub.active { color: var(--purple); }
+  .repeat-stepper { display: flex; align-items: center; gap: 8px; }
+  .step-btn {
+    width: 34px; height: 34px;
+    border: none;
+    border-radius: 10px;
+    background: var(--surface-var);
+    color: var(--text);
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .step-btn:hover:not(:disabled) { background: #302d46; }
+  .step-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .repeat-val {
+    min-width: 26px;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .repeat-val.active { color: var(--purple); }
+  .repeat-status {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(157, 78, 221, 0.12);
+    border: 1px solid rgba(157, 78, 221, 0.35);
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .repeat-status.show { display: flex; }
+  .btn-cancel-repeat {
+    border: 1px solid rgba(239, 69, 101, 0.55);
+    background: transparent;
+    color: var(--red);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
   .label-cap {
     font-size: 11px;
     letter-spacing: 1.5px;
@@ -243,12 +304,27 @@ object WebRemotePage {
     <button class="btn-func" onclick="sendAction('/api/open-app', 'Đã về màn hình chính')">🏠 Home</button>
   </div>
 
-  <!-- 1 ô điền link YouTube + 1 nút Gửi đến máy phát -->
+  <!-- 1 ô điền link YouTube + chọn số lần lặp + nút Gửi đến máy phát -->
   <div class="card">
     <div class="section-title">Link YouTube</div>
     <input type="text" id="urlInput" class="link-input" placeholder="Dán link YouTube tại đây..." oninput="onUrlInput(this.value)">
     <div class="video-title" id="videoTitle" style="display:none;"></div>
-    <button class="btn-primary" onclick="sendVideo()">Gửi đến máy phát</button>
+    <div class="repeat-row">
+      <div class="repeat-info">
+        <span class="repeat-title">🔁 Số lần lặp</span>
+        <span class="repeat-sub" id="repeatSub">Mặc định: phát 1 lần</span>
+      </div>
+      <div class="repeat-stepper">
+        <button type="button" class="step-btn" id="repeatDecBtn" onclick="changeRepeat(-1)" disabled>−</button>
+        <span class="repeat-val" id="repeatVal">1</span>
+        <button type="button" class="step-btn" id="repeatIncBtn" onclick="changeRepeat(1)">+</button>
+      </div>
+    </div>
+    <button class="btn-primary" id="sendVideoBtn" onclick="sendVideo()">Gửi đến máy phát</button>
+    <div class="repeat-status" id="repeatStatus">
+      <span id="repeatStatusText">Đang phát lặp: 1 / 1</span>
+      <button type="button" class="btn-cancel-repeat" onclick="cancelRepeat()">Dừng lặp</button>
+    </div>
   </div>
 
   <!-- Bảng điều khiển 3 nút: Trước | Phát/Tạm dừng | Tiếp -->
@@ -290,6 +366,32 @@ object WebRemotePage {
 
 <script>
   var toastTimer = null;
+  var repeatCount = 1;
+
+  function changeRepeat(delta) {
+    repeatCount = Math.max(1, Math.min(99, repeatCount + delta));
+    var valEl = document.getElementById('repeatVal');
+    var subEl = document.getElementById('repeatSub');
+    var decBtn = document.getElementById('repeatDecBtn');
+    var incBtn = document.getElementById('repeatIncBtn');
+    var sendBtn = document.getElementById('sendVideoBtn');
+
+    valEl.textContent = String(repeatCount);
+    decBtn.disabled = (repeatCount <= 1);
+    incBtn.disabled = (repeatCount >= 99);
+
+    if (repeatCount > 1) {
+      valEl.classList.add('active');
+      subEl.classList.add('active');
+      subEl.textContent = 'Phát lặp lại ' + repeatCount + ' lần';
+      sendBtn.textContent = 'Gửi đến máy phát (lặp ' + repeatCount + ' lần)';
+    } else {
+      valEl.classList.remove('active');
+      subEl.classList.remove('active');
+      subEl.textContent = 'Mặc định: phát 1 lần';
+      sendBtn.textContent = 'Gửi đến máy phát';
+    }
+  }
 
   function showToast(msg) {
     var el = document.getElementById('toast');
@@ -334,11 +436,27 @@ object WebRemotePage {
     fetch('/player/load', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: url })
+      body: JSON.stringify({ url: url, repeatCount: repeatCount })
     })
     .then(function(r) { return r.json(); })
-    .then(function() { showToast('Đã gửi video đến máy phát'); })
+    .then(function() {
+      var msg = repeatCount > 1
+        ? ('Đã gửi video (lặp ' + repeatCount + ' lần)')
+        : 'Đã gửi video đến máy phát';
+      showToast(msg);
+      setTimeout(refreshStatus, 400);
+    })
     .catch(function() { showToast('Lỗi gửi lệnh'); });
+  }
+
+  function cancelRepeat() {
+    fetch('/player/cancel-repeat', { method: 'POST' })
+      .then(function(r) { return r.json(); })
+      .then(function() {
+        showToast('Đã dừng lặp clip');
+        refreshStatus();
+      })
+      .catch(function() { showToast('Lỗi dừng lặp'); });
   }
 
   function togglePlayPause() {
@@ -376,6 +494,16 @@ object WebRemotePage {
         var pill = document.getElementById('statusPill');
         pill.classList.remove('offline');
         document.getElementById('statusText').textContent = 'Đã kết nối';
+
+        var repStatus = document.getElementById('repeatStatus');
+        var repTotal = d.repeatTotal || 0;
+        var repCur = d.repeatCurrent || 0;
+        if (repTotal > 1 && repCur > 0) {
+          document.getElementById('repeatStatusText').textContent = 'Đang phát lặp: ' + repCur + ' / ' + repTotal;
+          repStatus.classList.add('show');
+        } else {
+          repStatus.classList.remove('show');
+        }
       })
       .catch(function() {
         var pill = document.getElementById('statusPill');

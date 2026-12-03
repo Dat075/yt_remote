@@ -59,13 +59,16 @@ class CommandClient {
 
     // ==================== TCP Commands ====================
 
-    suspend fun loadVideo(device: Device, url: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun loadVideo(device: Device, url: String, repeatCount: Int = 1): Result<Boolean> = withContext(Dispatchers.IO) {
         sendTcpCommand(device, JSONObject().apply {
             put("type", "YOUTUBE")
             put("youtubeUrl", url)
+            put("repeatCount", repeatCount.coerceIn(1, 99))
             put("volumeValue", -1)
         })
     }
+
+    suspend fun cancelRepeat(device: Device) = sendSimpleCommand(device, "CANCEL_REPEAT")
 
     suspend fun setVolume(device: Device, volume: Int): Result<Boolean> = withContext(Dispatchers.IO) {
         sendTcpCommand(device, JSONObject().apply {

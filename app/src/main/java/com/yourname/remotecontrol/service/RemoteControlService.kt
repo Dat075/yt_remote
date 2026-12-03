@@ -47,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 sealed class RemoteCommand {
     data class Paired(val senderName: String) : RemoteCommand()
-    data class LoadVideo(val url: String) : RemoteCommand()
+    data class LoadVideo(val url: String, val repeatCount: Int = 1) : RemoteCommand()
 }
 
 data class ServiceState(
@@ -55,7 +55,9 @@ data class ServiceState(
     val isScanning: Boolean = false,
     val localDevice: Device? = null,
     val isWebServerRunning: Boolean = false,
-    val webServerError: String? = null
+    val webServerError: String? = null,
+    val repeatCurrent: Int = 0,
+    val repeatTotal: Int = 0
 )
 
 class RemoteControlService : Service() {
@@ -92,6 +94,9 @@ class RemoteControlService : Service() {
     private var tcpServer: ServerSocket? = null
     private var tcpServerJob: Job? = null
     private var discoveryScope: CoroutineScope? = null
+    private var repeatJob: Job? = null
+    @Volatile
+    private var repeatSequenceId: Long = 0L
 
     private val deviceId = UUID.randomUUID().toString()
     private val deviceName = "RemoteControl-${Build.MODEL}"
@@ -154,6 +159,7 @@ class RemoteControlService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        cancelRepeatPlayback()
         stopDiscovery()
         try { httpServer?.stop() } catch (_: Exception) {}
         tcpServerJob?.cancel()
@@ -237,6 +243,8 @@ class RemoteControlService : Service() {
                             .put("device", Build.MODEL)
                             .put("host", getLocalIp() ?: "")
                             .put("port", activeHttpPort)
+                            .put("repeatCurrent", currentState.value.repeatCurrent)
+                            .put("repeatTotal", currentState.value.repeatTotal)
                     )
                     "/api/oembed" -> {
                         val target = session.parameters["url"]?.firstOrNull().orEmpty()
@@ -257,6 +265,10 @@ class RemoteControlService : Service() {
                         json(JSONObject().put("status", "ok").put("paired", true))
                     }
                     "/player/load" -> handleLoad(session, method)
+                    "/player/cancel-repeat" -> {
+                        cancelRepeatPlayback()
+                        json(JSONObject().put("status", "ok"))
+                    }
                     "/player/play-pause" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                     "/player/previous" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                     "/player/next" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
@@ -332,15 +344,26 @@ class RemoteControlService : Service() {
     }
 
     private fun handleLoad(session: IHTTPSession, method: NanoHTTPD.Method): Response {
+        val bodyJson = parseJsonBody(session, method)
         val url = session.parameters["url"]?.firstOrNull()
-            ?: parseJsonBody(session, method)?.optString("url")
+            ?: bodyJson?.optString("url")
             ?: ""
         if (url.isBlank()) {
             return json(JSONObject().put("error", "Missing url"))
         }
-        mainHandler.post { openYouTube(url) }
-        commandEvents.tryEmit(RemoteCommand.LoadVideo(url))
-        return json(JSONObject().put("status", "ok").put("url", url))
+        val repeatCount = (
+            session.parameters["repeatCount"]?.firstOrNull()?.toIntOrNull()
+                ?: session.parameters["repeat"]?.firstOrNull()?.toIntOrNull()
+                ?: bodyJson?.optInt("repeatCount", 1)
+                ?: 1
+        ).coerceIn(1, 99)
+        handleYoutubeRequest(url, repeatCount)
+        return json(
+            JSONObject()
+                .put("status", "ok")
+                .put("url", url)
+                .put("repeatCount", repeatCount)
+        )
     }
 
     private fun handleMediaKey(keyCode: Int): Response {
@@ -387,11 +410,12 @@ class RemoteControlService : Service() {
                     when (json.optString("type", "")) {
                         "YOUTUBE" -> {
                             val url = json.optString("youtubeUrl", "")
+                            val repeatCount = json.optInt("repeatCount", 1).coerceIn(1, 99)
                             if (url.isNotEmpty()) {
-                                mainHandler.post { openYouTube(url) }
-                                commandEvents.tryEmit(RemoteCommand.LoadVideo(url))
+                                handleYoutubeRequest(url, repeatCount)
                             }
                         }
+                        "CANCEL_REPEAT" -> cancelRepeatPlayback()
                         "PAUSE_YOUTUBE", "PLAY_PAUSE" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
                         "PREVIOUS" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
                         "NEXT" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
@@ -414,6 +438,68 @@ class RemoteControlService : Service() {
     }
 
     // ==================== Device Actions ====================
+
+    private fun handleYoutubeRequest(url: String, repeatCount: Int) {
+        val count = repeatCount.coerceIn(1, 99)
+        cancelRepeatPlayback()
+
+        val initialUrl = normalizePlayableUrl(url)
+        mainHandler.post { openYouTube(initialUrl) }
+        commandEvents.tryEmit(RemoteCommand.LoadVideo(initialUrl, count))
+
+        if (count <= 1) return
+
+        val seqId = ++repeatSequenceId
+        updateState { it.copy(repeatCurrent = 1, repeatTotal = count) }
+        repeatJob = serviceScope.launch(Dispatchers.IO) {
+            try {
+                val durationMs = YouTubeHelper.fetchVideoDurationMs(initialUrl)
+                if (durationMs == null || durationMs <= 0L) {
+                    toastMessages.tryEmit("Không lấy được thời lượng clip, chỉ phát 1 lần")
+                    return@launch
+                }
+
+                // Chờ thời lượng clip + ~3.5s cho độ trễ mở app YouTube và tải video
+                val cycleWaitMs = durationMs + 3500L
+                val replayUrl = YouTubeHelper.buildReplayUrl(initialUrl)
+
+                for (turn in 2..count) {
+                    delay(cycleWaitMs)
+                    if (!isActive) return@launch
+                    updateState { it.copy(repeatCurrent = turn, repeatTotal = count) }
+                    toastMessages.tryEmit("Phát lặp lại ($turn/$count)")
+                    mainHandler.post { openYouTube(replayUrl) }
+                }
+
+                // Giữ trạng thái hiển thị đến khi lượt cuối phát xong
+                delay(cycleWaitMs)
+            } finally {
+                if (repeatSequenceId == seqId) {
+                    updateState { it.copy(repeatCurrent = 0, repeatTotal = 0) }
+                }
+            }
+        }
+    }
+
+    private fun cancelRepeatPlayback() {
+        repeatSequenceId++
+        repeatJob?.cancel()
+        repeatJob = null
+        if (currentState.value.repeatCurrent != 0 || currentState.value.repeatTotal != 0) {
+            updateState { it.copy(repeatCurrent = 0, repeatTotal = 0) }
+        }
+    }
+
+    private fun normalizePlayableUrl(url: String): String {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            val videoId = YouTubeHelper.extractVideoId(trimmed)
+            if (videoId != null) {
+                return "https://www.youtube.com/watch?v=$videoId"
+            }
+        }
+        return trimmed
+    }
 
     private fun openYouTube(url: String) {
         MainActivity.pendingYoutubeUrl = url

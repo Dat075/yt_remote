@@ -1,6 +1,6 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0",
+  "versionCode": 2,
+  "versionName": "1.1",
   "apkUrl": "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
-  "changelog": "Bản đầu tiên hỗ trợ tự động cập nhật qua GitHub raw."
+  "changelog": "1.1: Thêm chọn số lần lặp clip (1-99) và nút Dừng lặp trên app & Web Remote; tự lấy thời lượng video để phát lại từ đầu (t=0s); cải thiện độ ổn định khi mở video."
 }

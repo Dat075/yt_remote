@@ -47,6 +47,8 @@ fun RemoteControlScreen(
     val isConnected by viewModel.isConnected.collectAsState()
     var youtubeUrl by remember { mutableStateOf("") }
     var videoTitle by remember { mutableStateOf("") }
+    var repeatCount by remember { mutableIntStateOf(1) }
+    var activeRepeatSent by remember { mutableIntStateOf(1) }
     var isPlayPauseActive by remember { mutableStateOf(false) }
     var volume by remember { mutableIntStateOf(75) }
     val focusManager = LocalFocusManager.current
@@ -54,7 +56,8 @@ fun RemoteControlScreen(
     val sendVideo = sendVideo@{
         val url = youtubeUrl.trim()
         if (url.isEmpty()) return@sendVideo
-        viewModel.sendLoadVideo(url)
+        viewModel.sendLoadVideo(url, repeatCount)
+        activeRepeatSent = repeatCount
         isPlayPauseActive = true
         focusManager.clearFocus()
     }
@@ -228,6 +231,92 @@ fun RemoteControlScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    // Bộ chọn số lần lặp clip (mặc định 1, nút - / +)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DarkSurfaceVariant.copy(alpha = 0.5f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.Repeat,
+                                contentDescription = null,
+                                tint = if (repeatCount > 1) PurplePrimary else WhiteTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Số lần lặp",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = WhiteText
+                                )
+                                Text(
+                                    text = if (repeatCount == 1) "Mặc định: phát 1 lần" else "Phát lặp lại $repeatCount lần",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (repeatCount > 1) PurplePrimary else WhiteTextTertiary
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledIconButton(
+                                onClick = { if (repeatCount > 1) repeatCount-- },
+                                enabled = repeatCount > 1,
+                                modifier = Modifier.size(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = DarkSurfaceVariant,
+                                    contentColor = WhiteText,
+                                    disabledContainerColor = DarkSurfaceVariant.copy(alpha = 0.4f),
+                                    disabledContentColor = WhiteTextTertiary.copy(alpha = 0.4f)
+                                )
+                            ) {
+                                Icon(
+                                    Icons.Default.Remove,
+                                    contentDescription = "Giảm số lần lặp",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            Text(
+                                text = "$repeatCount",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (repeatCount > 1) PurplePrimary else WhiteText,
+                                modifier = Modifier.widthIn(min = 26.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+
+                            FilledIconButton(
+                                onClick = { if (repeatCount < 99) repeatCount++ },
+                                enabled = repeatCount < 99,
+                                modifier = Modifier.size(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = DarkSurfaceVariant,
+                                    contentColor = WhiteText
+                                )
+                            ) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = "Tăng số lần lặp",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     Button(
                         onClick = { sendVideo() },
                         modifier = Modifier
@@ -246,7 +335,30 @@ fun RemoteControlScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Gửi đến máy phát", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (repeatCount > 1) "Gửi đến máy phát (lặp $repeatCount lần)" else "Gửi đến máy phát",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    if (activeRepeatSent > 1) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.sendCancelRepeat()
+                                activeRepeatSent = 1
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, DangerColor.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerColor)
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Dừng lặp clip ($activeRepeatSent lần)", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
