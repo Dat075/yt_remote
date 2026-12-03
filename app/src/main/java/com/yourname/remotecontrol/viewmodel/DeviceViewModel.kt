@@ -9,7 +9,11 @@ import com.yourname.remotecontrol.service.CommandClient
 import com.yourname.remotecontrol.service.RemoteCommand
 import com.yourname.remotecontrol.service.RemoteControlService
 import com.yourname.remotecontrol.service.YouTubeHelper
+import com.yourname.remotecontrol.update.AppUpdateManager
+import com.yourname.remotecontrol.update.UpdateInfo
+import com.yourname.remotecontrol.update.UpdateUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +24,20 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     private val context = application.applicationContext
     private val commandClient = CommandClient()
+    private val updateManager = AppUpdateManager(context)
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Hidden)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    private var shouldCheckUpdateOnNextStart = true
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
+
+    val currentVersionLabel: String
+        get() {
+            val (code, name) = updateManager.getCurrentPackageInfo()
+            return "v$name ($code)"
+        }
 
     private val _discoveredDevices = MutableStateFlow<List<Device>>(emptyList())
     val discoveredDevices: StateFlow<List<Device>> = _discoveredDevices.asStateFlow()
@@ -142,5 +160,95 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun fetchVideoTitle(url: String): String? = withContext(Dispatchers.IO) {
         YouTubeHelper.fetchVideoTitle(url)
+    }
+
+    // ==================== Tự động cập nhật APK ====================
+
+    /**
+     * Chỉ kiểm tra cập nhật khi mở/mở lại app.
+     * Nếu không có bản mới hoặc lỗi mạng thì giữ trạng thái Hidden (không hiện thông báo).
+     */
+    fun checkUpdateIfNeeded() {
+        if (!shouldCheckUpdateOnNextStart) return
+        shouldCheckUpdateOnNextStart = false
+
+        if (_updateState.value !is UpdateUiState.Hidden) return
+
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            val info = updateManager.checkForUpdate() ?: return@launch
+            if (_updateState.value is UpdateUiState.Hidden) {
+                val (_, currentName) = updateManager.getCurrentPackageInfo()
+                _updateState.value = UpdateUiState.Available(info, currentName)
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        shouldCheckUpdateOnNextStart = true
+        when (_updateState.value) {
+            is UpdateUiState.Available,
+            is UpdateUiState.Error -> _updateState.value = UpdateUiState.Hidden
+            else -> Unit
+        }
+    }
+
+    fun startUpdateDownload(info: UpdateInfo) {
+        if (_updateState.value is UpdateUiState.Downloading) return
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _updateState.value = UpdateUiState.Downloading(
+                info = info,
+                progress = -1,
+                downloadedBytes = 0L,
+                totalBytes = -1L
+            )
+            val result = updateManager.downloadApk(info) { progress, downloaded, total ->
+                _updateState.value = UpdateUiState.Downloading(
+                    info = info,
+                    progress = progress,
+                    downloadedBytes = downloaded,
+                    totalBytes = total
+                )
+            }
+            result.onSuccess { apkFile ->
+                if (updateManager.canRequestPackageInstalls()) {
+                    installApkFile(info, apkFile)
+                } else {
+                    _updateState.value = UpdateUiState.NeedInstallPermission(info, apkFile)
+                }
+            }.onFailure { err ->
+                _updateState.value = UpdateUiState.Error(
+                    info = info,
+                    message = err.message ?: "Không thể tải bản cập nhật"
+                )
+            }
+        }
+    }
+
+    fun installApkFile(info: UpdateInfo, apkFile: java.io.File): Boolean {
+        val launched = updateManager.launchApkInstaller(apkFile)
+        if (launched) {
+            _updateState.value = UpdateUiState.Hidden
+        } else {
+            _updateState.value = UpdateUiState.Error(
+                info = info,
+                message = "Không thể mở trình cài đặt APK"
+            )
+        }
+        return launched
+    }
+
+    fun onInstallPermissionReturned(): Boolean {
+        val state = _updateState.value as? UpdateUiState.NeedInstallPermission ?: return false
+        if (!updateManager.canRequestPackageInstalls()) return false
+        return installApkFile(state.info, state.apkFile)
+    }
+
+    fun buildInstallPermissionIntent(): Intent = updateManager.buildInstallPermissionIntent()
+
+    fun dismissUpdateDialog() {
+        if (_updateState.value is UpdateUiState.Downloading) return
+        _updateState.value = UpdateUiState.Hidden
     }
 }

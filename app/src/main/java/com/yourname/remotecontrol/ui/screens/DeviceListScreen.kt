@@ -207,7 +207,8 @@ fun DeviceListScreen(
             deviceCount = devices.size,
             isScanning = isScanning,
             isConnected = isConnected,
-            selectedDevice = pairedDevice
+            selectedDevice = pairedDevice,
+            versionLabel = viewModel.currentVersionLabel
         )
     }
 }
@@ -372,13 +373,15 @@ fun DeviceInfoDialog(
     deviceCount: Int,
     isScanning: Boolean,
     isConnected: Boolean,
-    selectedDevice: Device?
+    selectedDevice: Device?,
+    versionLabel: String
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Thông tin kết nối", color = WhiteText) },
         text = {
             Column {
+                InfoRow("Phiên bản", versionLabel)
                 InfoRow("Thiết bị", localDevice?.name ?: "N/A")
                 InfoRow("Địa chỉ IP", localDevice?.host ?: "N/A")
                 InfoRow("Cổng", localDevice?.port?.toString() ?: "N/A")

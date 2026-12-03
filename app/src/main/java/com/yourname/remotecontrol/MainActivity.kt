@@ -18,6 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import com.yourname.remotecontrol.model.Device
 import com.yourname.remotecontrol.service.RemoteControlService
@@ -25,6 +27,7 @@ import com.yourname.remotecontrol.service.ScreenOffReceiver
 import com.yourname.remotecontrol.ui.screens.DeviceListScreen
 import com.yourname.remotecontrol.ui.screens.RemoteControlScreen
 import com.yourname.remotecontrol.ui.theme.*
+import com.yourname.remotecontrol.update.UpdateUiState
 import com.yourname.remotecontrol.viewmodel.DeviceViewModel
 import kotlinx.coroutines.launch
 
@@ -45,9 +48,21 @@ class MainActivity : ComponentActivity() {
     private val overlayPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
+        isLaunchingExternalFlow = false
         checkOverlayPermission()
     }
 
+    // Xin quyền cài đặt APK từ nguồn không xác định (REQUEST_INSTALL_PACKAGES)
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        isLaunchingExternalFlow = false
+        if (viewModel.onInstallPermissionReturned()) {
+            isLaunchingExternalFlow = true
+        }
+    }
+
+    private var isLaunchingExternalFlow = false
     private var showOverlayDialog by mutableStateOf(false)
     private var showAdminDialog by mutableStateOf(false)
 
@@ -92,6 +107,8 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                    val updateState by viewModel.updateState.collectAsState()
+
                     if (showOverlayDialog) {
                         PermissionDialog(
                             title = "Cần quyền hiển thị",
@@ -115,6 +132,21 @@ class MainActivity : ComponentActivity() {
                                 activateDeviceAdmin()
                             },
                             onDismiss = { showAdminDialog = false }
+                        )
+                    }
+
+                    if (!showOverlayDialog && !showAdminDialog && updateState !is UpdateUiState.Hidden) {
+                        AppUpdateDialog(
+                            state = updateState,
+                            onConfirmDownload = { info ->
+                                viewModel.startUpdateDownload(info)
+                            },
+                            onOpenInstallPermission = {
+                                openInstallPermissionSettings()
+                            },
+                            onDismiss = {
+                                viewModel.dismissUpdateDialog()
+                            }
                         )
                     }
 
@@ -154,8 +186,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        val isYoutubeBounce = intent?.hasExtra("youtube_url") == true || pendingYoutubeUrl != null
+        if (!isYoutubeBounce) {
+            viewModel.checkUpdateIfNeeded()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        isLaunchingExternalFlow = false
         // Đảm bảo service & Web Remote server luôn tự kích hoạt khi mở app
         RemoteControlService.ensureStarted(this)
 
@@ -183,8 +224,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !isLaunchingExternalFlow) {
+            viewModel.onAppBackgrounded()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         // Khi Service bắn intent mở app, kiểm tra pending URL
         val url = intent.getStringExtra("youtube_url")
         if (url != null) {
@@ -206,7 +255,23 @@ class MainActivity : ComponentActivity() {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
             )
-            overlayPermissionLauncher.launch(intent)
+            isLaunchingExternalFlow = true
+            try {
+                overlayPermissionLauncher.launch(intent)
+            } catch (e: Exception) {
+                isLaunchingExternalFlow = false
+                Log.e("MainActivity", "openOverlaySettings err", e)
+            }
+        }
+    }
+
+    private fun openInstallPermissionSettings() {
+        isLaunchingExternalFlow = true
+        try {
+            installPermissionLauncher.launch(viewModel.buildInstallPermissionIntent())
+        } catch (e: Exception) {
+            isLaunchingExternalFlow = false
+            Log.e("MainActivity", "openInstallPermissionSettings err", e)
         }
     }
 
@@ -224,6 +289,7 @@ class MainActivity : ComponentActivity() {
 
     private fun activateDeviceAdmin() {
         try {
+            isLaunchingExternalFlow = true
             val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
                 putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,
                     ComponentName(this@MainActivity, ScreenOffReceiver::class.java))
@@ -232,6 +298,7 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(intent)
         } catch (e: Exception) {
+            isLaunchingExternalFlow = false
             Log.e("MainActivity", "activateDeviceAdmin err", e)
         }
     }
@@ -263,4 +330,147 @@ private fun PermissionDialog(
         titleContentColor = WhiteText,
         textContentColor = WhiteTextSecondary
     )
+}
+
+@Composable
+private fun AppUpdateDialog(
+    state: UpdateUiState,
+    onConfirmDownload: (com.yourname.remotecontrol.update.UpdateInfo) -> Unit,
+    onOpenInstallPermission: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    when (state) {
+        is UpdateUiState.Hidden -> Unit
+        is UpdateUiState.Available -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text("Có bản cập nhật mới", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Phiên bản hiện tại: v${state.currentVersionName}")
+                        Text(
+                            "Phiên bản mới: v${state.info.versionName}",
+                            color = PurplePrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (state.info.changelog.isNotBlank()) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                color = DarkSurfaceVariant
+                            )
+                            Text(
+                                text = state.info.changelog,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WhiteTextSecondary
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { onConfirmDownload(state.info) }) {
+                        Text("Cập nhật ngay", color = PurplePrimary, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismiss) {
+                        Text("Để sau", color = WhiteTextSecondary)
+                    }
+                },
+                containerColor = DarkSurface,
+                titleContentColor = WhiteText,
+                textContentColor = WhiteTextSecondary
+            )
+        }
+        is UpdateUiState.Downloading -> {
+            AlertDialog(
+                onDismissRequest = {},
+                properties = DialogProperties(
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false
+                ),
+                title = { Text("Đang tải bản cập nhật...", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Phiên bản v${state.info.versionName}")
+                        if (state.progress >= 0) {
+                            LinearProgressIndicator(
+                                progress = { state.progress / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = PurplePrimary,
+                                trackColor = DarkSurfaceVariant
+                            )
+                            Text(
+                                text = "${state.progress}% (${formatFileSize(state.downloadedBytes)} / ${formatFileSize(state.totalBytes)})",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = PurplePrimary,
+                                trackColor = DarkSurfaceVariant
+                            )
+                            Text(
+                                text = "Đã tải ${formatFileSize(state.downloadedBytes)}...",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                },
+                confirmButton = {},
+                containerColor = DarkSurface,
+                titleContentColor = WhiteText,
+                textContentColor = WhiteTextSecondary
+            )
+        }
+        is UpdateUiState.NeedInstallPermission -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text("Cần quyền cài đặt APK", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Đã tải xong bản v${state.info.versionName}. Để tự động mở trình cài đặt, vui lòng bật quyền \"Cho phép từ nguồn này\" trong Cài đặt."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = onOpenInstallPermission) {
+                        Text("Mở Cài đặt", color = PurplePrimary, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismiss) {
+                        Text("Để sau", color = WhiteTextSecondary)
+                    }
+                },
+                containerColor = DarkSurface,
+                titleContentColor = WhiteText,
+                textContentColor = WhiteTextSecondary
+            )
+        }
+        is UpdateUiState.Error -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text("Cập nhật thất bại", fontWeight = FontWeight.Bold) },
+                text = { Text(state.message) },
+                confirmButton = {
+                    TextButton(onClick = { onConfirmDownload(state.info) }) {
+                        Text("Thử lại", color = PurplePrimary, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismiss) {
+                        Text("Đóng", color = WhiteTextSecondary)
+                    }
+                },
+                containerColor = DarkSurface,
+                titleContentColor = WhiteText,
+                textContentColor = WhiteTextSecondary
+            )
+        }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return String.format(java.util.Locale.US, "%.1f MB", mb)
 }

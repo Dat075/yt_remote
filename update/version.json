@@ -1,0 +1,6 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0",
+  "apkUrl": "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
+  "changelog": "Bản đầu tiên hỗ trợ tự động cập nhật qua GitHub raw."
+}
