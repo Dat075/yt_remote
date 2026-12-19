@@ -349,10 +349,11 @@ object YouTubeHelper {
 
     /**
      * Phân loại link dán vào ô nhập:
-     * - [VideoSource.MUSIC] : link YouTube Music (music.youtube.com) hoặc link youtu.be
+     * - [VideoSource.MUSIC] : link YouTube Music (music.youtube.com) hoặc link youtube
      *   có tham số app=m (được sinh bởi nút chia sẻ trong app YouTube Music).
-     * - [VideoSource.YOUTUBE] : link YouTube thường. Link video đơn có thể mở qua
-     *   YouTube Music (xem [isMusicCapableVideo]), còn playlist/mix thì chỉ YouTube.
+     * - [VideoSource.YOUTUBE] : link YouTube thường (video đơn, playlist, mix...).
+     *   Khi bật ưu tiên YouTube Music, mọi link YouTube đều được chuyển sang
+     *   YouTube Music nếu máy phát có cài app (xem [normalizeMusicUrl]).
      * - [VideoSource.UNKNOWN] : không phải link YouTube hợp lệ.
      */
     enum class VideoSource { YOUTUBE, MUSIC, UNKNOWN }
@@ -367,17 +368,9 @@ object YouTubeHelper {
     }
 
     /**
-     * Link video YouTube đơn (không phải playlist/mix) có thể mở được qua
-     * YouTube Music. Playlist/mix RD/OL/LL chỉ mở được bằng YouTube thường.
-     */
-    fun isMusicCapableVideo(url: String): Boolean {
-        return extractVideoId(url) != null && !isPlaylistOrMix(url)
-    }
-
-    /**
-     * Chuyển link video YouTube đơn sang link YouTube Music (music.youtube.com),
-     * giữ nguyên các tham số v, list, index, t. Trả về null nếu không thể chuyển
-     * (ví dụ link playlist không có video cụ thể).
+     * Chuyển link YouTube sang link YouTube Music (music.youtube.com) khi có video id,
+     * giữ nguyên các tham số v, list, index, t. Trả về null nếu link không có video id
+     * (ví dụ link playlist thuần) — khi đó dùng [normalizeMusicUrl] để đổi host.
      */
     fun toMusicUrl(url: String): String? {
         val trimmed = url.trim()

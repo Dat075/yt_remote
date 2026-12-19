@@ -141,21 +141,15 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
         val count = repeatCount.coerceIn(1, 99)
 
-        // Đặc biệt với link YouTube thường: nếu là video đơn (mở được trên YouTube
-        // Music) và người dùng bật ưu tiên YouTube Music thì tự chuyển sang link Music
-        // và mở app YouTube Music thay vì YouTube.
+        // Ưu tiên YouTube Music: mọi link YouTube (video đơn, playlist, mix...) đều
+        // được chuyển sang link music.youtube.com và mở app YouTube Music. Nếu máy
+        // phát không cài YouTube Music thì phía máy phát sẽ tự fallback mở app
+        // YouTube thường.
         var targetUrl = url
         var source = YouTubeHelper.classifySource(url)
-        if (preferMusic) {
-            source = when (source) {
-                YouTubeHelper.VideoSource.YOUTUBE ->
-                    if (YouTubeHelper.isMusicCapableVideo(url)) YouTubeHelper.VideoSource.MUSIC
-                    else YouTubeHelper.VideoSource.YOUTUBE
-                else -> source
-            }
-            if (source == YouTubeHelper.VideoSource.MUSIC) {
-                YouTubeHelper.toMusicUrl(url)?.let { targetUrl = it }
-            }
+        if (preferMusic && source == YouTubeHelper.VideoSource.YOUTUBE) {
+            source = YouTubeHelper.VideoSource.MUSIC
+            targetUrl = YouTubeHelper.normalizeMusicUrl(url)
         }
 
         val isPlaylist = YouTubeHelper.isPlaylistOrMix(targetUrl)

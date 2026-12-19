@@ -245,7 +245,7 @@ fun RemoteControlScreen(
                         )
                     }
 
-                    // Ưu tiên mở qua YouTube Music khi link video đơn có thể mở được
+                    // Ưu tiên mở qua YouTube Music với mọi link YouTube
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier
@@ -275,7 +275,7 @@ fun RemoteControlScreen(
                                     color = WhiteText
                                 )
                                 Text(
-                                    text = if (preferMusic) "Video đơn sẽ mở bằng YouTube Music"
+                                    text = if (preferMusic) "Mọi link sẽ mở bằng YouTube Music"
                                     else "Mở bằng app YouTube như bình thường",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = WhiteTextTertiary

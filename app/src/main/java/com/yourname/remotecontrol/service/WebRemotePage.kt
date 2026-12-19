@@ -369,7 +369,7 @@ object WebRemotePage {
     <div class="music-toggle-row" id="musicToggleRow">
       <div class="repeat-info">
         <span class="repeat-title">🎵 Ưu tiên YouTube Music</span>
-        <span class="repeat-sub" id="musicToggleSub">Video đơn sẽ mở bằng YouTube Music</span>
+        <span class="repeat-sub" id="musicToggleSub">Mọi link sẽ mở bằng YouTube Music</span>
       </div>
       <input type="checkbox" id="preferMusicChk" checked onchange="onPreferMusicChange()">
     </div>
@@ -505,7 +505,7 @@ object WebRemotePage {
     var chk = document.getElementById('preferMusicChk');
     var sub = document.getElementById('musicToggleSub');
     sub.textContent = chk.checked
-      ? 'Video đơn sẽ mở bằng YouTube Music'
+      ? 'Mọi link sẽ mở bằng YouTube Music'
       : 'Mở bằng app YouTube như bình thường';
   }
 
@@ -514,8 +514,9 @@ object WebRemotePage {
     return /music\.youtube\.com/i.test(url) || /[?&]app=m(&|$)/i.test(url);
   }
 
-  function isMusicCapableVideo(url) {
-    return !!extractVideoId(url) && !isPlaylistOrMix(url);
+  function isYoutubeLink(url) {
+    if (!url) return false;
+    return /youtube\.com|youtu\.be/i.test(url) || !!extractVideoId(url) || isPlaylistOrMix(url);
   }
 
   function toMusicUrl(url) {
@@ -534,9 +535,16 @@ object WebRemotePage {
     return s;
   }
 
+  function normalizeMusicUrl(url) {
+    if (!url) return url;
+    if (/music\.youtube\.com/i.test(url)) return url;
+    return toMusicUrl(url) ||
+      url.replace(/^(https?:\/\/)(www\.|m\.)?youtube\.com\//i, '$1music.youtube.com/');
+  }
+
   function resolveSource(url, preferMusic) {
     if (isMusicLink(url)) return 'YOUTUBE_MUSIC';
-    if (preferMusic && isMusicCapableVideo(url)) return 'YOUTUBE_MUSIC';
+    if (preferMusic && isYoutubeLink(url)) return 'YOUTUBE_MUSIC';
     return 'YOUTUBE';
   }
 
@@ -646,7 +654,7 @@ object WebRemotePage {
     var autoPl = document.getElementById('autoPlaylistChk').checked;
     var preferMusic = document.getElementById('preferMusicChk').checked;
     var source = resolveSource(url, preferMusic);
-    var targetUrl = (source === 'YOUTUBE_MUSIC') ? (toMusicUrl(url) || url) : url;
+    var targetUrl = (source === 'YOUTUBE_MUSIC') ? normalizeMusicUrl(url) : url;
     fetch('/player/load', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

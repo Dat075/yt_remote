@@ -529,12 +529,13 @@ class RemoteControlService : Service() {
 
                                 if (!(round == 1 && idx == startIdx)) {
                                     toastMessages.tryEmit("Phát (${idx + 1}/${tracks.size}): ${track.title}")
-                                    val nextUrl = YouTubeHelper.buildTrackUrl(
+                                    val builtUrl = YouTubeHelper.buildTrackUrl(
                                         videoId = track.videoId,
                                         playlistId = linkInfo.playlistId,
                                         indexOneBased = idx + 1,
                                         startFromBeginning = true
                                     )
+                                    val nextUrl = if (openAsMusic) YouTubeHelper.normalizeMusicUrl(builtUrl) else builtUrl
                                     mainHandler.post {
                                         if (openAsMusic) openYouTubeMusic(nextUrl) else openYouTube(nextUrl)
                                     }
