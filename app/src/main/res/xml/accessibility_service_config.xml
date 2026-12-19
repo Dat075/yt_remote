@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cấu hình AccessibilityService dùng để tự động bấm nút "Nghe nhạc"
+     (icon tai nghe) của YouTube Music khi app remote mở link.
+     Người dùng cần BẬT service này trong Settings > Accessibility. -->
+<accessibility-service
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="100"
+    android:packageNames="com.google.android.apps.youtube.music"
+    android:canRequestFilterKeyEvents="false" />

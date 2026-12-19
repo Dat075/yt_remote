@@ -24,6 +24,7 @@ import androidx.lifecycle.lifecycleScope
 import com.yourname.remotecontrol.model.Device
 import com.yourname.remotecontrol.service.RemoteControlService
 import com.yourname.remotecontrol.service.ScreenOffReceiver
+import com.yourname.remotecontrol.service.MusicModeAccessibilityService
 import com.yourname.remotecontrol.ui.screens.DeviceListScreen
 import com.yourname.remotecontrol.ui.screens.RemoteControlScreen
 import com.yourname.remotecontrol.ui.theme.*
@@ -69,6 +70,9 @@ class MainActivity : ComponentActivity() {
     private var isLaunchingExternalFlow = false
     private var showOverlayDialog by mutableStateOf(false)
     private var showAdminDialog by mutableStateOf(false)
+    // Prompt bật AccessibilityService (Music Mode Helper)
+    private var showAccessbilityPrompt by mutableStateOf(false)
+    private var accessibilityPromptShownOnce = false
 
     sealed class Screen {
         data object DeviceList : Screen()
@@ -95,6 +99,9 @@ class MainActivity : ComponentActivity() {
 
         // Kiểm tra Device Admin (cho chức năng tắt màn hình)
         checkDeviceAdmin()
+
+        // Kiểm tra Music Mode Helper (Accessibility) — chỉ hỏi một lần
+        checkAccessibilityHelper()
 
         lifecycleScope.launch {
             viewModel.pairedDevice.collect { device ->
@@ -139,7 +146,25 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (!showOverlayDialog && !showAdminDialog && updateState !is UpdateUiState.Hidden) {
+                    if (showAccessbilityPrompt) {
+                        PermissionDialog(
+                            title = "Tự chuyển chế độ Nghe nhạc",
+                            message = "Để app tự động bấm nút \"Nghe nhạc\" (icon tai nghe) của YouTube Music khi mở link, hãy bật thêm 1 quyền \"Trợ năng\" (Accessibility).\n\nQuyền này CHỈ dùng để bấm nút đó, không đọc/gửi dữ liệu gì ra ngoài.",
+                            confirmText = "Mở Cài đặt",
+                            onConfirm = {
+                                showAccessbilityPrompt = false
+                                openAccessibilitySettings()
+                            },
+                            onDismiss = {
+                                showAccessbilityPrompt = false
+                                accessibilityPromptShownOnce = true
+                            }
+                        )
+                    }
+
+                    if (!showOverlayDialog && !showAdminDialog && !showAccessbilityPrompt &&
+                        updateState !is UpdateUiState.Hidden
+                    ) {
                         AppUpdateDialog(
                             state = updateState,
                             onConfirmDownload = { info ->
@@ -236,23 +261,38 @@ class MainActivity : ComponentActivity() {
     /**
      * Mở link bằng app YouTube Music (com.google.android.apps.youtube.music).
      * Nếu máy không cài YouTube Music thì fallback mở link bằng app mặc định.
+     *
+     * Sau khi mở, gọi MusicModeAccessibilityService.requestSongModeSwitch
+     * để tự động bấm nút "Nghe nhạc" (Song mode) nếu service được bật.
      */
     private fun openYouTubeMusicApp(url: String) {
         val musicIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             setPackage(RemoteControlService.MUSIC_PACKAGE_NAME)
         }
+        var openedMusic = true
         try {
             startActivity(musicIntent)
-            return
         } catch (_: Exception) {
+            openedMusic = false
             Log.w("MainActivity", "YouTube Music app not found, fallback to default app")
         }
-        // Fallback: mở bằng app mặc định của máy
+        if (!openedMusic) {
+            // Fallback: mở bằng app mặc định của máy
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            } catch (_: Exception) {}
+            return
+        }
+        // Tự chuyển chế độ "Nghe nhạc" qua AccessibilityService (nếu được bật)
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+            MusicModeAccessibilityService.requestSongModeSwitch(delayMs = 3500L)
+            if (!MusicModeAccessibilityService.isEnabled()) {
+                Log.d("MainActivity", "MusicMode a11y not enabled; user should enable it manually")
+                showAccessbilityPrompt = true
+            }
         } catch (_: Exception) {}
     }
 
@@ -283,6 +323,30 @@ class MainActivity : ComponentActivity() {
             if (!Settings.canDrawOverlays(this)) {
                 showOverlayDialog = true
             }
+        }
+    }
+
+    /**
+     * Kiểm tra AccessibilityService (Music Mode Helper) có được bật không.
+     * Nếu chưa và chưa từng được hỏi (hoặc sau 24h), hiện prompt hướng dẫn.
+     */
+    private fun checkAccessibilityHelper() {
+        if (accessibilityPromptShownOnce && MusicModeAccessibilityService.isEnabled()) return
+        if (!MusicModeAccessibilityService.isEnabled()) {
+            // Chỉ hỏi một lần mỗi phiên app
+            showAccessbilityPrompt = true
+        }
+    }
+
+    /** Mở trang Cài đặt Accessibility cho phép bật service. */
+    private fun openAccessibilitySettings() {
+        isLaunchingExternalFlow = true
+        try {
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            startActivity(intent)
+        } catch (e: Exception) {
+            isLaunchingExternalFlow = false
+            Log.e("MainActivity", "openAccessibilitySettings err", e)
         }
     }
 

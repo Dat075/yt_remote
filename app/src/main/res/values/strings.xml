@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Remote Control</string>
+    <string name="accessibility_service_description">Dùng để Remote Control tự động bấm nút "Nghe nhạc" (Song mode) của YouTube Music khi mở link. Service chỉ hoạt động với YouTube Music và không gửi thông tin ra ngoài.</string>
 </resources>
