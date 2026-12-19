@@ -5,9 +5,9 @@
 <!-- LATEST_RELEASE_START -->
 ## PhiÃªn báº£n má»›i nháº¥t
 
-- **Version**: `v1.4` (`versionCode = 5`)
-- **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.87 MB`)
-- **Thay Ä‘á»•i**: Mo moi link qua YouTube Music, khong gioi han playlist
+- **Version**: `v1.5` (`versionCode = 6`)
+- **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.88 MB`)
+- **Thay Ä‘á»•i**: Sua loi khong hien thi danh sach bai trong Mix
 <!-- LATEST_RELEASE_END -->
 
 ---

@@ -1,6 +1,6 @@
 {
-    "versionCode":  5,
-    "versionName":  "1.4",
+    "versionCode":  6,
+    "versionName":  "1.5",
     "apkUrl":  "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
-    "changelog":  "Mo moi link qua YouTube Music, khong gioi han playlist"
+    "changelog":  "Sua loi khong hien thi danh sach bai trong Mix"
 }
