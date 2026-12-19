@@ -1,6 +1,6 @@
 {
-    "versionCode":  6,
-    "versionName":  "1.5",
+    "versionCode":  7,
+    "versionName":  "1.6",
     "apkUrl":  "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
-    "changelog":  "Sua loi khong hien thi danh sach bai trong Mix"
+    "changelog":  "Tap chuan che do nghe nhac tu dong khi mo link"
 }

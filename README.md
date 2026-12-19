@@ -5,9 +5,9 @@
 <!-- LATEST_RELEASE_START -->
 ## PhiÃªn báº£n má»›i nháº¥t
 
-- **Version**: `v1.5` (`versionCode = 6`)
+- **Version**: `v1.6` (`versionCode = 7`)
 - **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.88 MB`)
-- **Thay Ä‘á»•i**: Sua loi khong hien thi danh sach bai trong Mix
+- **Thay Ä‘á»•i**: Tap chuan che do nghe nhac tu dong khi mo link
 <!-- LATEST_RELEASE_END -->
 
 ---
