@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
-  "apkUrl": "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
-  "changelog": "1.2: Hỗ trợ mở và tự chuyển bài danh sách kết hợp (YouTube Mix/Playlist); chọn số lần lặp clip (1-99) và tự động tăng version khi build."
+    "versionCode":  4,
+    "versionName":  "1.3",
+    "apkUrl":  "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
+    "changelog":  "Them tinh nang mo link qua YouTube Music"
 }

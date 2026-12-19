@@ -37,8 +37,8 @@ android {
         applicationId = "com.yourname.remotecontrol"
         minSdk = 29
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
 
         if (shouldAutoBumpVersion) {
             versionCode = (versionCode ?: 1) + 1
@@ -128,7 +128,7 @@ fun persistBumpedVersion(
         )
         updated = updated.replaceFirst(
             Regex("""\bversionName\s*=\s*"[^"]+""""),
-            """versionName = "$newName""""
+            """versionName = "1.3""""
         )
         if (updated != original) {
             gradleFile.writeText(updated, Charsets.UTF_8)

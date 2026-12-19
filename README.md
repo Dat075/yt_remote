@@ -3,11 +3,11 @@
 Ứng dụng Android viết bằng Kotlin & Jetpack Compose cho phép **điều khiển phát YouTube, media, âm lượng và màn hình thiết bị Android từ xa** trong cùng mạng Wi-Fi nội bộ — hỗ trợ điều khiển giữa **hai điện thoại Android** hoặc từ **trình duyệt trên máy tính (Web Remote)**.
 
 <!-- LATEST_RELEASE_START -->
-## Phiên bản mới nhất
+## PhiÃªn báº£n má»›i nháº¥t
 
-- **Version**: `v1.2` (`versionCode = 3`)
+- **Version**: `v1.3` (`versionCode = 4`)
 - **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.87 MB`)
-- **Thay đổi**: 1.2: Hỗ trợ mở và tự chuyển bài danh sách kết hợp (YouTube Mix/Playlist); chọn số lần lặp clip (1-99) và tự động tăng version khi build.
+- **Thay Ä‘á»•i**: Them tinh nang mo link qua YouTube Music
 <!-- LATEST_RELEASE_END -->
 
 ---
