@@ -75,7 +75,8 @@ class RemoteControlService : Service() {
         private const val NOTIFICATION_ID = 3001
         private const val CHANNEL_ID = "remote_control_svc"
         private const val YOUTUBE_OPEN_CHANNEL = "youtube_open_video"
-        const val MUSIC_PACKAGE_NAME = "com.google.android.apps.youtube.music"
+        const val MUSIC_PACKAGE_NAME = "app.morphe.android.apps.youtube.music"
+        const val GOOGLE_MUSIC_PACKAGE_NAME = "com.google.android.apps.youtube.music"
 
         const val ACTION_TOGGLE_SCAN = "com.yourname.remotecontrol.TOGGLE_SCAN"
         const val ACTION_ENSURE_RUNNING = "com.yourname.remotecontrol.ENSURE_RUNNING"

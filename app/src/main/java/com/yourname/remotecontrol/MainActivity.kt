@@ -266,16 +266,23 @@ class MainActivity : ComponentActivity() {
      * để tự động bấm nút "Nghe nhạc" (Song mode) nếu service được bật.
      */
     private fun openYouTubeMusicApp(url: String) {
-        val musicIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            setPackage(RemoteControlService.MUSIC_PACKAGE_NAME)
-        }
-        var openedMusic = true
-        try {
-            startActivity(musicIntent)
-        } catch (_: Exception) {
-            openedMusic = false
-            Log.w("MainActivity", "YouTube Music app not found, fallback to default app")
+        val packageNames = listOf(
+            RemoteControlService.MUSIC_PACKAGE_NAME,
+            RemoteControlService.GOOGLE_MUSIC_PACKAGE_NAME
+        )
+        var openedMusic = false
+        for (packageName in packageNames) {
+            val musicIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                setPackage(packageName)
+            }
+            try {
+                startActivity(musicIntent)
+                openedMusic = true
+                break
+            } catch (_: Exception) {
+                Log.w("MainActivity", "YouTube Music package not found: $packageName")
+            }
         }
         if (!openedMusic) {
             // Fallback: mở bằng app mặc định của máy

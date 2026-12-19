@@ -1,6 +1,8 @@
 package com.yourname.remotecontrol.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -24,7 +26,9 @@ class MusicModeAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "MusicModeA11y"
-        private const val YT_MUSIC_PKG = "com.google.android.apps.youtube.music"
+        private const val MORPHE_PKG = "app.morphe.android.apps.youtube.music"
+        private const val GOOGLE_PKG = "com.google.android.apps.youtube.music"
+        private val supportedPackages = setOf(MORPHE_PKG, GOOGLE_PKG)
 
         @Volatile private var instance: MusicModeAccessibilityService? = null
 
@@ -64,7 +68,7 @@ class MusicModeAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Không cần xử lý event; chỉ dùng handler + onWindowStateChanged
+        // Không cần xử lý event; chỉ dùng handler + retry loop
     }
 
     override fun onInterrupt() {}
@@ -90,36 +94,67 @@ class MusicModeAccessibilityService : AccessibilityService() {
 
         // Chỉ xử lý khi app hiện tại là YouTube Music
         val pkg = root.packageName?.toString()
-        if (pkg != YT_MUSIC_PKG) {
-            // App chưa render xong / chưa là YT Music, thử lại sau
+        if (pkg !in supportedPackages) {
             if (retries++ < 10) {
                 mainHandler.postDelayed({ trySwitchToSongMode() }, 1500L)
             } else {
                 pendingRequestTime = 0L
                 retries = 0
-                Log.d(TAG, "YT Music window not active after retries, giving up")
+                Log.d(TAG, "YT Music/Morphe window not active after retries, giving up")
             }
             return
         }
 
         val found = findSongModeToggle(root)
         if (found != null) {
-            Log.d(TAG, "Found song-mode toggle: text=${found.text} desc=${found.contentDescription}")
-            val ok = found.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val bounds = android.graphics.Rect()
+            found.getBoundsInScreen(bounds)
+            Log.d(TAG, "Found song-mode toggle: text=${found.text} desc=${found.contentDescription} bounds=$bounds")
+            val ok = if (bounds.width() > 0 && bounds.height() > 0) {
+                clickScreenPoint(bounds.centerX(), bounds.centerY())
+            } else {
+                found.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
             Log.d(TAG, "Clicked song-mode toggle, result=$ok")
             pendingRequestTime = 0L
             retries = 0
         } else {
-            // Chưa thấy nút (có thể app đang ở chế độ nghe nhạc rồi, hoặc nút
-            // chưa render). Thử tìm thêm vài lần nữa trong 15s.
-            if (retries++ < 8) {
+            // Fallback theo tọa độ đã đo trên thiết bị 1080x1920: (211,126).
+            // Dùng tỷ lệ để tương đối với các độ phân giải khác.
+            val metrics = resources.displayMetrics
+            val x = (metrics.widthPixels * 211f / 1080f).toInt()
+            val y = (metrics.heightPixels * 126f / 1920f).toInt()
+            Log.d(TAG, "Song-mode node not found; fallback gesture at $x,$y")
+            val ok = clickScreenPoint(x, y)
+            if (ok) {
+                pendingRequestTime = 0L
+                retries = 0
+            } else if (retries++ < 8) {
                 mainHandler.postDelayed({ trySwitchToSongMode() }, 1500L)
             } else {
                 pendingRequestTime = 0L
                 retries = 0
-                Log.d(TAG, "Song-mode toggle not found after retries (likely already in song mode)")
+                Log.d(TAG, "Fallback coordinate click failed after retries")
             }
         }
+    }
+
+    private fun clickScreenPoint(x: Int, y: Int): Boolean {
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 80)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription) {
+                    Log.d(TAG, "Coordinate gesture completed at $x,$y")
+                }
+                override fun onCancelled(gestureDescription: GestureDescription) {
+                    Log.w(TAG, "Coordinate gesture cancelled at $x,$y")
+                }
+            },
+            null
+        )
     }
 
     /**
@@ -134,10 +169,27 @@ class MusicModeAccessibilityService : AccessibilityService() {
      * chế độ Nghe nhạc.
      */
     private fun findSongModeToggle(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val keywords = listOf(
-            "audio", "song", "nghe nhạc", "nghe", "listen", "headphones", "music mode", "audio only"
-        )
         val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+
+        // Morphe/YT Music đã xác nhận resource-id này ở UI dump.
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val id = node.viewIdResourceName ?: ""
+            if (id.contains("audio_video_switch") || id.contains("switch_pill")) {
+                return node
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                queue.add(child)
+            }
+        }
+
+        // Fallback theo nội dung hiển thị hoặc description.
+        val keywords = listOf(
+            "audio", "song", "nghe nhạc", "listen", "headphones", "music mode", "audio only",
+            "music", "bài hát", "nghe bài hát"
+        )
         queue.add(root)
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
@@ -145,10 +197,8 @@ class MusicModeAccessibilityService : AccessibilityService() {
                 val desc = node.contentDescription?.toString()?.lowercase() ?: ""
                 val txt = node.text?.toString()?.lowercase() ?: ""
                 val search = "$desc $txt"
-                for (kw in keywords) {
-                    if (search.contains(kw)) {
-                        return node
-                    }
+                if (keywords.any { search.contains(it) }) {
+                    return node
                 }
             }
             for (i in 0 until node.childCount) {
