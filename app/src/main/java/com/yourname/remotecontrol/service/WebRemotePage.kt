@@ -537,6 +537,17 @@ object WebRemotePage {
 
   function normalizeMusicUrl(url) {
     if (!url) return url;
+    var listMatch = url.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+    if (!listMatch) {
+      var bare = url.trim();
+      if (/^(RD|PL|OLAK5uy_|UU)[a-zA-Z0-9_-]+$/.test(bare)) listMatch = [null, bare];
+    }
+    // Link Mix RD... khong co v=: YT Music khong mo duoc playlist thuan (loi 404),
+    // phai dung watch URL voi video goc (11 ky tu cuoi cua ma RD) lam bai dau tien
+    if (listMatch && listMatch[1].indexOf('RD') === 0 && listMatch[1].length >= 13 && !extractVideoId(url)) {
+      return 'https://music.youtube.com/watch?v=' + listMatch[1].slice(-11) +
+        '&list=' + listMatch[1] + '&start_radio=1';
+    }
     if (/music\.youtube\.com/i.test(url)) return url;
     return toMusicUrl(url) ||
       url.replace(/^(https?:\/\/)(www\.|m\.)?youtube\.com\//i, '$1music.youtube.com/');

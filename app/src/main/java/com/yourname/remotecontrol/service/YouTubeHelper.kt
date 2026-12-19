@@ -86,7 +86,8 @@ object YouTubeHelper {
                 extractVideoId(normalized) != null -> "https://www.youtube.com/watch?v=${extractVideoId(normalized)}"
                 barePlaylistIdPattern.matches(normalized) -> {
                     if (normalized.startsWith("RD") && normalized.length >= 13) {
-                        val seedId = normalized.substring(2, 13)
+                        // Video gốc là 11 ký tự cuối của mã Mix (RD<id>, RDMM<id>, RDAMVM<id>...)
+                        val seedId = normalized.takeLast(11)
                         "https://www.youtube.com/watch?v=$seedId&list=$normalized&start_radio=1"
                     } else {
                         "https://www.youtube.com/playlist?list=$normalized"
@@ -106,7 +107,8 @@ object YouTubeHelper {
             listId.startsWith("RD") &&
             listId.length >= 13
         ) {
-            val seedId = listId.substring(2, 13)
+            // Video gốc là 11 ký tự cuối của mã Mix (RD<id>, RDMM<id>, RDAMVM<id>...)
+            val seedId = listId.takeLast(11)
             return "https://www.youtube.com/watch?v=$seedId&list=$listId&start_radio=1"
         }
 
@@ -149,10 +151,24 @@ object YouTubeHelper {
     /**
      * Chuẩn hóa link YouTube Music: nhận link youtube.com / music.youtube.com / youtu.be,
      * trả về link music.youtube.com hợp lệ (giữ v, list, index, t).
+     *
+     * Đặc biệt: link Mix dạng `playlist?list=RD...` (không có v=) KHÔNG mở được trực
+     * tiếp trên YouTube Music (báo lỗi 404) — phải dựng lại watch URL với video gốc
+     * (11 ký tự cuối của mã RD) làm bài phát đầu tiên.
      */
     fun normalizeMusicUrl(url: String): String {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return trimmed
+
+        val listId = extractPlaylistId(trimmed)
+
+        // Link Mix RD... không có video id -> dựng watch URL với video gốc làm hạt giống
+        if (listId != null && listId.startsWith("RD") && listId.length >= 13 &&
+            extractVideoId(trimmed) == null
+        ) {
+            return "https://music.youtube.com/watch?v=${listId.takeLast(11)}&list=$listId&start_radio=1"
+        }
+
         // Đã là link music.youtube.com thì giữ nguyên
         if (trimmed.contains("music.youtube.com", ignoreCase = true)) return trimmed
 
@@ -190,7 +206,12 @@ object YouTubeHelper {
      * Tra cứu thông tin chi tiết của link YouTube (bao gồm danh sách bài nếu là Mix/Playlist).
      */
     fun fetchLinkInfo(url: String): YouTubeLinkInfo {
-        val normalized = normalizeYouTubeUrl(url)
+        // Nếu là link music.youtube.com thì tạm đổi về host YouTube thường để parse
+        // ytInitialData (trang web YouTube Music có cấu trúc dữ liệu khác)
+        val normalized = normalizeYouTubeUrl(url).replace(
+            Regex("""^(https?://)music\.youtube\.com/""", RegexOption.IGNORE_CASE),
+            "$1www.youtube.com/"
+        )
         val playlistId = extractPlaylistId(normalized)
         val videoId = extractVideoId(normalized)
         val isPlaylist = playlistId != null || normalized.contains("start_radio=1", ignoreCase = true)
