@@ -5,9 +5,9 @@
 <!-- LATEST_RELEASE_START -->
 ## PhiÃªn báº£n má»›i nháº¥t
 
-- **Version**: `v1.3` (`versionCode = 4`)
+- **Version**: `v1.4` (`versionCode = 5`)
 - **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.87 MB`)
-- **Thay Ä‘á»•i**: Them tinh nang mo link qua YouTube Music
+- **Thay Ä‘á»•i**: Mo moi link qua YouTube Music, khong gioi han playlist
 <!-- LATEST_RELEASE_END -->
 
 ---
