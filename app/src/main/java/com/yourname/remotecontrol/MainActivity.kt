@@ -37,6 +37,10 @@ class MainActivity : ComponentActivity() {
         // URL YouTube đang chờ mở - được set bởi Service
         @Volatile
         var pendingYoutubeUrl: String? = null
+
+        // URL YouTube Music đang chờ mở - được set bởi Service
+        @Volatile
+        var pendingYoutubeMusicUrl: String? = null
     }
 
     private val viewModel: DeviceViewModel by viewModels()
@@ -188,7 +192,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val isYoutubeBounce = intent?.hasExtra("youtube_url") == true || pendingYoutubeUrl != null
+        val isYoutubeBounce = intent?.hasExtra("youtube_url") == true ||
+            pendingYoutubeUrl != null || pendingYoutubeMusicUrl != null
         if (!isYoutubeBounce) {
             viewModel.checkUpdateIfNeeded()
         }
@@ -200,9 +205,18 @@ class MainActivity : ComponentActivity() {
         // Đảm bảo service & Web Remote server luôn tự kích hoạt khi mở app
         RemoteControlService.ensureStarted(this)
 
-        // Kiểm tra URL YouTube đang chờ từ Service
+        // Kiểm tra URL YouTube / YouTube Music đang chờ từ Service
+        val musicUrl = pendingYoutubeMusicUrl
         val url = pendingYoutubeUrl
-        if (url != null) {
+        if (musicUrl != null) {
+            pendingYoutubeMusicUrl = null
+            pendingYoutubeUrl = null
+            Log.d("MainActivity", "Opening pending YouTube Music URL: $musicUrl")
+            // Mở YouTube Music sau 500ms để app kịp render
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                openYouTubeMusicApp(musicUrl)
+            }, 500)
+        } else if (url != null) {
             pendingYoutubeUrl = null
             Log.d("MainActivity", "Opening pending YouTube URL: $url")
             // Mở YouTube sau 500ms để app kịp render
@@ -219,6 +233,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Mở link bằng app YouTube Music (com.google.android.apps.youtube.music).
+     * Nếu máy không cài YouTube Music thì fallback mở link bằng app mặc định.
+     */
+    private fun openYouTubeMusicApp(url: String) {
+        val musicIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            setPackage(RemoteControlService.MUSIC_PACKAGE_NAME)
+        }
+        try {
+            startActivity(musicIntent)
+            return
+        } catch (_: Exception) {
+            Log.w("MainActivity", "YouTube Music app not found, fallback to default app")
+        }
+        // Fallback: mở bằng app mặc định của máy
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: Exception) {}
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations && !isLaunchingExternalFlow) {
@@ -231,8 +268,13 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         // Khi Service bắn intent mở app, kiểm tra pending URL
         val url = intent.getStringExtra("youtube_url")
+        val openAsMusic = intent.getBooleanExtra("open_as_music", false)
         if (url != null) {
-            pendingYoutubeUrl = url
+            if (openAsMusic) {
+                pendingYoutubeMusicUrl = url
+            } else {
+                pendingYoutubeUrl = url
+            }
         }
     }
 

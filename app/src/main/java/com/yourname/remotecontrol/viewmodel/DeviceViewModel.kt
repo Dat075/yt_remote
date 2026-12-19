@@ -132,21 +132,42 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun sendLoadVideo(
         url: String,
         repeatCount: Int = 1,
-        autoPlaylist: Boolean = true
+        autoPlaylist: Boolean = true,
+        preferMusic: Boolean = false
     ) {
         val device = _pairedDevice.value ?: run {
             showToast("Chưa ghép đôi với thiết bị nào")
             return
         }
         val count = repeatCount.coerceIn(1, 99)
-        val isPlaylist = YouTubeHelper.isPlaylistOrMix(url)
-        val msg = when {
-            isPlaylist && count > 1 -> "Đã gửi danh sách (lặp $count lần)"
-            isPlaylist -> "Đã gửi danh sách kết hợp"
-            count > 1 -> "Đã gửi video (lặp $count lần)"
-            else -> "Đã gửi video"
+
+        // Đặc biệt với link YouTube thường: nếu là video đơn (mở được trên YouTube
+        // Music) và người dùng bật ưu tiên YouTube Music thì tự chuyển sang link Music
+        // và mở app YouTube Music thay vì YouTube.
+        var targetUrl = url
+        var source = YouTubeHelper.classifySource(url)
+        if (preferMusic) {
+            source = when (source) {
+                YouTubeHelper.VideoSource.YOUTUBE ->
+                    if (YouTubeHelper.isMusicCapableVideo(url)) YouTubeHelper.VideoSource.MUSIC
+                    else YouTubeHelper.VideoSource.YOUTUBE
+                else -> source
+            }
+            if (source == YouTubeHelper.VideoSource.MUSIC) {
+                YouTubeHelper.toMusicUrl(url)?.let { targetUrl = it }
+            }
         }
-        launchCommand(device, msg) { commandClient.loadVideo(it, url, count, autoPlaylist) }
+
+        val isPlaylist = YouTubeHelper.isPlaylistOrMix(targetUrl)
+        val musicTag = if (source == YouTubeHelper.VideoSource.MUSIC) " (YouTube Music)" else ""
+        val msg = when {
+            isPlaylist && count > 1 -> "Đã gửi danh sách (lặp $count lần)$musicTag"
+            isPlaylist -> "Đã gửi danh sách kết hợp$musicTag"
+            count > 1 -> "Đã gửi video (lặp $count lần)$musicTag"
+            else -> "Đã gửi video$musicTag"
+        }
+        val sourceTag = if (source == YouTubeHelper.VideoSource.MUSIC) "YOUTUBE_MUSIC" else "YOUTUBE"
+        launchCommand(device, msg) { commandClient.loadVideo(it, targetUrl, count, autoPlaylist, sourceTag) }
     }
 
     fun sendCancelRepeat() = launchCommand(successMessage = "Đã dừng phát lặp / danh sách") { commandClient.cancelRepeat(it) }

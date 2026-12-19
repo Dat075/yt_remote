@@ -50,6 +50,7 @@ fun RemoteControlScreen(
     var linkInfo by remember { mutableStateOf<YouTubeLinkInfo?>(null) }
     var repeatCount by remember { mutableIntStateOf(1) }
     var autoPlaylist by remember { mutableStateOf(true) }
+    var preferMusic by remember { mutableStateOf(true) }
     var activeStoppable by remember { mutableStateOf(false) }
     var isPlayPauseActive by remember { mutableStateOf(false) }
     var volume by remember { mutableIntStateOf(75) }
@@ -61,7 +62,7 @@ fun RemoteControlScreen(
     val sendVideo = sendVideo@{
         val url = youtubeUrl.trim()
         if (url.isEmpty()) return@sendVideo
-        viewModel.sendLoadVideo(url, repeatCount, autoPlaylist)
+        viewModel.sendLoadVideo(url, repeatCount, autoPlaylist, preferMusic)
         activeStoppable = repeatCount > 1 || (YouTubeHelper.isPlaylistOrMix(url) && autoPlaylist)
         isPlayPauseActive = true
         focusManager.clearFocus()
@@ -241,6 +242,53 @@ fun RemoteControlScreen(
                             color = PurplePrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Ưu tiên mở qua YouTube Music khi link video đơn có thể mở được
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DarkSurfaceVariant.copy(alpha = 0.5f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = if (preferMusic) PurplePrimary else WhiteTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Ưu tiên YouTube Music",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = WhiteText
+                                )
+                                Text(
+                                    text = if (preferMusic) "Video đơn sẽ mở bằng YouTube Music"
+                                    else "Mở bằng app YouTube như bình thường",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WhiteTextTertiary
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = preferMusic,
+                            onCheckedChange = { preferMusic = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = WhiteText,
+                                checkedTrackColor = PurplePrimary
+                            )
                         )
                     }
 

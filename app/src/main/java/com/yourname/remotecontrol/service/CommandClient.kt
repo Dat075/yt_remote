@@ -63,11 +63,13 @@ class CommandClient {
         device: Device,
         url: String,
         repeatCount: Int = 1,
-        autoPlaylist: Boolean = true
+        autoPlaylist: Boolean = true,
+        source: String = "YOUTUBE"
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         sendTcpCommand(device, JSONObject().apply {
             put("type", "YOUTUBE")
             put("youtubeUrl", url)
+            put("source", source)
             put("repeatCount", repeatCount.coerceIn(1, 99))
             put("autoPlaylist", autoPlaylist)
             put("volumeValue", -1)

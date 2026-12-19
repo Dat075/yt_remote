@@ -146,6 +146,28 @@ object YouTubeHelper {
         return sb.toString()
     }
 
+    /**
+     * Chuẩn hóa link YouTube Music: nhận link youtube.com / music.youtube.com / youtu.be,
+     * trả về link music.youtube.com hợp lệ (giữ v, list, index, t).
+     */
+    fun normalizeMusicUrl(url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return trimmed
+        // Đã là link music.youtube.com thì giữ nguyên
+        if (trimmed.contains("music.youtube.com", ignoreCase = true)) return trimmed
+
+        // Có video id -> dựng lại link music.youtube.com/watch?v=... đầy đủ
+        if (extractVideoId(trimmed) != null) {
+            return toMusicUrl(trimmed) ?: trimmed
+        }
+
+        // Link chỉ có playlist (playlist?list=...) -> chỉ đổi host
+        return trimmed.replace(
+            Regex("""^(https?://)(www\.|m\.)?youtube\.com/""", RegexOption.IGNORE_CASE),
+            "$1music.youtube.com/"
+        )
+    }
+
     fun fetchVideoTitle(url: String): String? {
         return try {
             val normalized = normalizeYouTubeUrl(url)
@@ -322,6 +344,71 @@ object YouTubeHelper {
             "$trimmed&t=0s"
         } else {
             "$trimmed?t=0s"
+        }
+    }
+
+    /**
+     * Phân loại link dán vào ô nhập:
+     * - [VideoSource.MUSIC] : link YouTube Music (music.youtube.com) hoặc link youtu.be
+     *   có tham số app=m (được sinh bởi nút chia sẻ trong app YouTube Music).
+     * - [VideoSource.YOUTUBE] : link YouTube thường. Link video đơn có thể mở qua
+     *   YouTube Music (xem [isMusicCapableVideo]), còn playlist/mix thì chỉ YouTube.
+     * - [VideoSource.UNKNOWN] : không phải link YouTube hợp lệ.
+     */
+    enum class VideoSource { YOUTUBE, MUSIC, UNKNOWN }
+
+    private val musicHostPattern = Regex("""^https?://(music\.)?youtube\.com/.+$""", RegexOption.IGNORE_CASE)
+    private val musicAppParamPattern = Regex("""[?&]app=m(&|$)""", RegexOption.IGNORE_CASE)
+
+    fun isMusicLink(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        return musicHostPattern.containsMatchIn(trimmed) || musicAppParamPattern.containsMatchIn(trimmed)
+    }
+
+    /**
+     * Link video YouTube đơn (không phải playlist/mix) có thể mở được qua
+     * YouTube Music. Playlist/mix RD/OL/LL chỉ mở được bằng YouTube thường.
+     */
+    fun isMusicCapableVideo(url: String): Boolean {
+        return extractVideoId(url) != null && !isPlaylistOrMix(url)
+    }
+
+    /**
+     * Chuyển link video YouTube đơn sang link YouTube Music (music.youtube.com),
+     * giữ nguyên các tham số v, list, index, t. Trả về null nếu không thể chuyển
+     * (ví dụ link playlist không có video cụ thể).
+     */
+    fun toMusicUrl(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return null
+        val videoId = extractVideoId(trimmed) ?: return null
+
+        val sb = StringBuilder("https://music.youtube.com/watch?v=").append(videoId)
+        val listId = extractPlaylistId(trimmed)
+        if (!listId.isNullOrBlank()) {
+            sb.append("&list=").append(listId)
+            if (trimmed.contains("start_radio=1", ignoreCase = true) || listId.startsWith("RD")) {
+                sb.append("&start_radio=1")
+            }
+        }
+        val indexMatch = Regex("""[?&]index=(\d+)""").find(trimmed)
+        indexMatch?.let { sb.append("&index=").append(it.groupValues[1]) }
+        val timeMatch = Regex("""[?&]t=([^&]+)""").find(trimmed)
+        if (timeMatch != null) {
+            sb.append("&t=").append(timeMatch.groupValues[1])
+        }
+        return sb.toString()
+    }
+
+    fun classifySource(url: String): VideoSource {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return VideoSource.UNKNOWN
+        return when {
+            isMusicLink(trimmed) -> VideoSource.MUSIC
+            extractVideoId(trimmed) != null -> VideoSource.YOUTUBE
+            isPlaylistOrMix(trimmed) -> VideoSource.YOUTUBE
+            else -> VideoSource.UNKNOWN
         }
     }
 }

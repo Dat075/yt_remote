@@ -223,6 +223,19 @@ object WebRemotePage {
   .mix-toggle-row input[type="checkbox"] {
     width: 18px; height: 18px; accent-color: var(--purple); cursor: pointer;
   }
+  .music-toggle-row {
+    margin-top: 10px;
+    padding: 10px 12px;
+    background: rgba(37, 35, 54, 0.65);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .music-toggle-row input[type="checkbox"] {
+    width: 18px; height: 18px; accent-color: var(--purple); cursor: pointer;
+  }
   .playlist-box {
     margin-top: 10px;
     max-height: 190px;
@@ -350,9 +363,16 @@ object WebRemotePage {
 
   <!-- 1 ô điền link YouTube + danh sách kết hợp + chọn số lần lặp + nút Gửi đến máy phát -->
   <div class="card">
-    <div class="section-title">Link YouTube / Danh sách kết hợp</div>
-    <input type="text" id="urlInput" class="link-input" placeholder="Dán link YouTube hoặc danh sách kết hợp (Mix)..." oninput="onUrlInput(this.value)">
+    <div class="section-title">Link YouTube / YouTube Music / Danh sách kết hợp</div>
+    <input type="text" id="urlInput" class="link-input" placeholder="Dán link YouTube, YouTube Music hoặc Mix..." oninput="onUrlInput(this.value)">
     <div class="video-title" id="videoTitle" style="display:none;"></div>
+    <div class="music-toggle-row" id="musicToggleRow">
+      <div class="repeat-info">
+        <span class="repeat-title">🎵 Ưu tiên YouTube Music</span>
+        <span class="repeat-sub" id="musicToggleSub">Video đơn sẽ mở bằng YouTube Music</span>
+      </div>
+      <input type="checkbox" id="preferMusicChk" checked onchange="onPreferMusicChange()">
+    </div>
     <div class="mix-toggle-row" id="mixToggleRow">
       <div class="repeat-info">
         <span class="repeat-title">🎶 Tự chuyển bài trong danh sách</span>
@@ -481,6 +501,45 @@ object WebRemotePage {
       : 'Mở trực tiếp bằng app YouTube';
   }
 
+  function onPreferMusicChange() {
+    var chk = document.getElementById('preferMusicChk');
+    var sub = document.getElementById('musicToggleSub');
+    sub.textContent = chk.checked
+      ? 'Video đơn sẽ mở bằng YouTube Music'
+      : 'Mở bằng app YouTube như bình thường';
+  }
+
+  function isMusicLink(url) {
+    if (!url) return false;
+    return /music\.youtube\.com/i.test(url) || /[?&]app=m(&|$)/i.test(url);
+  }
+
+  function isMusicCapableVideo(url) {
+    return !!extractVideoId(url) && !isPlaylistOrMix(url);
+  }
+
+  function toMusicUrl(url) {
+    var videoId = extractVideoId(url);
+    if (!videoId) return null;
+    var s = 'https://music.youtube.com/watch?v=' + videoId;
+    var listMatch = url.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+    if (listMatch) {
+      s += '&list=' + listMatch[1];
+      if (/start_radio=1/i.test(url) || listMatch[1].indexOf('RD') === 0) s += '&start_radio=1';
+    }
+    var indexMatch = url.match(/[?&]index=(\d+)/);
+    if (indexMatch) s += '&index=' + indexMatch[1];
+    var tMatch = url.match(/[?&]t=([^&]+)/);
+    if (tMatch) s += '&t=' + tMatch[1];
+    return s;
+  }
+
+  function resolveSource(url, preferMusic) {
+    if (isMusicLink(url)) return 'YOUTUBE_MUSIC';
+    if (preferMusic && isMusicCapableVideo(url)) return 'YOUTUBE_MUSIC';
+    return 'YOUTUBE';
+  }
+
   function renderPlaylistTracks(tracks, activeIndexOneBased) {
     var box = document.getElementById('playlistBox');
     box.innerHTML = '';
@@ -585,16 +644,20 @@ object WebRemotePage {
       return;
     }
     var autoPl = document.getElementById('autoPlaylistChk').checked;
+    var preferMusic = document.getElementById('preferMusicChk').checked;
+    var source = resolveSource(url, preferMusic);
+    var targetUrl = (source === 'YOUTUBE_MUSIC') ? (toMusicUrl(url) || url) : url;
     fetch('/player/load', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: url, repeatCount: repeatCount, autoPlaylist: autoPl })
+      body: JSON.stringify({ url: targetUrl, repeatCount: repeatCount, autoPlaylist: autoPl, source: source })
     })
     .then(function(r) { return r.json(); })
     .then(function() {
+      var musicTag = (source === 'YOUTUBE_MUSIC') ? ' (YouTube Music)' : '';
       var msg = isPlaylistOrMix(url)
-        ? ('Đã gửi danh sách kết hợp' + (repeatCount > 1 ? (' (lặp ' + repeatCount + ' lần)') : ''))
-        : (repeatCount > 1 ? ('Đã gửi video (lặp ' + repeatCount + ' lần)') : 'Đã gửi video đến máy phát');
+        ? ('Đã gửi danh sách kết hợp' + musicTag + (repeatCount > 1 ? (' (lặp ' + repeatCount + ' lần)') : ''))
+        : (repeatCount > 1 ? ('Đã gửi video (lặp ' + repeatCount + ' lần)' + musicTag) : ('Đã gửi video đến máy phát' + musicTag));
       showToast(msg);
       setTimeout(refreshStatus, 500);
     })

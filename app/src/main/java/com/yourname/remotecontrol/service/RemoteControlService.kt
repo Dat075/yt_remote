@@ -75,6 +75,7 @@ class RemoteControlService : Service() {
         private const val NOTIFICATION_ID = 3001
         private const val CHANNEL_ID = "remote_control_svc"
         private const val YOUTUBE_OPEN_CHANNEL = "youtube_open_video"
+        const val MUSIC_PACKAGE_NAME = "com.google.android.apps.youtube.music"
 
         const val ACTION_TOGGLE_SCAN = "com.yourname.remotecontrol.TOGGLE_SCAN"
         const val ACTION_ENSURE_RUNNING = "com.yourname.remotecontrol.ENSURE_RUNNING"
@@ -392,13 +393,17 @@ class RemoteControlService : Service() {
         val autoPlaylist = session.parameters["autoPlaylist"]?.firstOrNull()?.toBooleanStrictOrNull()
             ?: bodyJson?.optBoolean("autoPlaylist", true)
             ?: true
-        handleYoutubeRequest(url, repeatCount, autoPlaylist)
+        val source = session.parameters["source"]?.firstOrNull()
+            ?: bodyJson?.optString("source", "YOUTUBE")
+            ?: "YOUTUBE"
+        handleYoutubeRequest(url, repeatCount, autoPlaylist, source)
         return json(
             JSONObject()
                 .put("status", "ok")
                 .put("url", url)
                 .put("repeatCount", repeatCount)
                 .put("autoPlaylist", autoPlaylist)
+                .put("source", source)
         )
     }
 
@@ -448,8 +453,9 @@ class RemoteControlService : Service() {
                             val url = json.optString("youtubeUrl", "")
                             val repeatCount = json.optInt("repeatCount", 1).coerceIn(1, 99)
                             val autoPlaylist = json.optBoolean("autoPlaylist", true)
+                            val source = json.optString("source", "YOUTUBE")
                             if (url.isNotEmpty()) {
-                                handleYoutubeRequest(url, repeatCount, autoPlaylist)
+                                handleYoutubeRequest(url, repeatCount, autoPlaylist, source)
                             }
                         }
                         "CANCEL_REPEAT" -> cancelRepeatPlayback()
@@ -476,12 +482,18 @@ class RemoteControlService : Service() {
 
     // ==================== Device Actions ====================
 
-    private fun handleYoutubeRequest(url: String, repeatCount: Int, autoPlaylist: Boolean = true) {
+    private fun handleYoutubeRequest(
+        url: String,
+        repeatCount: Int,
+        autoPlaylist: Boolean = true,
+        source: String = "YOUTUBE"
+    ) {
         val count = repeatCount.coerceIn(1, 99)
         cancelRepeatPlayback()
 
-        val initialUrl = YouTubeHelper.normalizeYouTubeUrl(url)
-        mainHandler.post { openYouTube(initialUrl) }
+        val openAsMusic = source == "YOUTUBE_MUSIC"
+        val initialUrl = if (openAsMusic) YouTubeHelper.normalizeMusicUrl(url) else YouTubeHelper.normalizeYouTubeUrl(url)
+        mainHandler.post { if (openAsMusic) openYouTubeMusic(initialUrl) else openYouTube(initialUrl) }
         commandEvents.tryEmit(RemoteCommand.LoadVideo(initialUrl, count))
 
         val isPlaylist = YouTubeHelper.isPlaylistOrMix(initialUrl)
@@ -523,7 +535,9 @@ class RemoteControlService : Service() {
                                         indexOneBased = idx + 1,
                                         startFromBeginning = true
                                     )
-                                    mainHandler.post { openYouTube(nextUrl) }
+                                    mainHandler.post {
+                                        if (openAsMusic) openYouTubeMusic(nextUrl) else openYouTube(nextUrl)
+                                    }
                                 }
 
                                 val durationMs = track.durationMs
@@ -552,14 +566,20 @@ class RemoteControlService : Service() {
 
                 // Chờ thời lượng clip + ~3.5s cho độ trễ mở app YouTube và tải video
                 val cycleWaitMs = durationMs + 3500L
-                val replayUrl = YouTubeHelper.buildReplayUrl(initialUrl)
+                val replayUrl = if (openAsMusic) {
+                    YouTubeHelper.normalizeMusicUrl(YouTubeHelper.buildReplayUrl(initialUrl))
+                } else {
+                    YouTubeHelper.buildReplayUrl(initialUrl)
+                }
 
                 for (turn in 2..count) {
                     delay(cycleWaitMs)
                     if (!isActive) return@launch
                     updateState { it.copy(repeatCurrent = turn, repeatTotal = count) }
                     toastMessages.tryEmit("Phát lặp lại ($turn/$count)")
-                    mainHandler.post { openYouTube(replayUrl) }
+                    mainHandler.post {
+                        if (openAsMusic) openYouTubeMusic(replayUrl) else openYouTube(replayUrl)
+                    }
                 }
 
                 // Giữ trạng thái hiển thị đến khi lượt cuối phát xong
@@ -604,6 +624,7 @@ class RemoteControlService : Service() {
         MainActivity.pendingYoutubeUrl = url
         launchMainActivity(
             youtubeUrl = url,
+            openAsMusic = false,
             channelId = YOUTUBE_OPEN_CHANNEL,
             channelName = "Mở video YouTube",
             notificationId = 3002,
@@ -613,9 +634,24 @@ class RemoteControlService : Service() {
         )
     }
 
+    private fun openYouTubeMusic(url: String) {
+        MainActivity.pendingYoutubeMusicUrl = url
+        launchMainActivity(
+            youtubeUrl = url,
+            openAsMusic = true,
+            channelId = YOUTUBE_OPEN_CHANNEL,
+            channelName = "Mở video YouTube",
+            notificationId = 3002,
+            title = "YouTube Remote",
+            text = "Đang mở video trên YouTube Music...",
+            preferOverlay = true
+        )
+    }
+
     private fun openAppHome() {
         launchMainActivity(
             youtubeUrl = null,
+            openAsMusic = false,
             channelId = CHANNEL_ID,
             channelName = "Remote Control",
             notificationId = 9999,
@@ -627,6 +663,7 @@ class RemoteControlService : Service() {
 
     private fun launchMainActivity(
         youtubeUrl: String?,
+        openAsMusic: Boolean,
         channelId: String,
         channelName: String,
         notificationId: Int,
@@ -643,6 +680,7 @@ class RemoteControlService : Service() {
                         Intent.FLAG_ACTIVITY_SINGLE_TOP
                 )
                 if (youtubeUrl != null) putExtra("youtube_url", youtubeUrl)
+                if (openAsMusic) putExtra("open_as_music", true)
             }
 
             if (preferOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(this)) {
