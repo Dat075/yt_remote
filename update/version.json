@@ -1,6 +1,6 @@
 {
-    "versionCode":  10,
-    "versionName":  "1.9",
+    "versionCode":  11,
+    "versionName":  "1.10",
     "apkUrl":  "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
-    "changelog":  "Nut tam dung dung tat ca; co dinh che do nghe nhac"
+    "changelog":  "Tra nut Play/Pause ve co che toggle cu"
 }

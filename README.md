@@ -5,9 +5,9 @@
 <!-- LATEST_RELEASE_START -->
 ## PhiÃªn báº£n má»›i nháº¥t
 
-- **Version**: `v1.9` (`versionCode = 10`)
+- **Version**: `v1.10` (`versionCode = 11`)
 - **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.88 MB`)
-- **Thay Ä‘á»•i**: Nut tam dung dung tat ca; co dinh che do nghe nhac
+- **Thay Ä‘á»•i**: Tra nut Play/Pause ve co che toggle cu
 <!-- LATEST_RELEASE_END -->
 
 ---

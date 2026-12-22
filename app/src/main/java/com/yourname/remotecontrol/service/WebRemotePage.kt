@@ -408,8 +408,8 @@ object WebRemotePage {
         <span class="ctrl-label">Trước</span>
       </div>
       <div class="ctrl-item">
-        <button class="circle-btn main" id="pauseAllBtn" onclick="pauseAll()">⏸</button>
-        <span class="ctrl-label">Tạm dừng tất cả</span>
+        <button class="circle-btn main" id="playPauseBtn" onclick="togglePlayPause()">⏯</button>
+        <span class="ctrl-label">Phát / Tạm dừng</span>
       </div>
       <div class="ctrl-item">
         <button class="circle-btn" onclick="sendAction('/player/next', 'Đã chuyển bài tiếp')">⏭</button>
@@ -693,8 +693,8 @@ object WebRemotePage {
       .catch(function() { showToast('Lỗi dừng'); });
   }
 
-  function pauseAll() {
-    sendAction('/player/pause', 'Đã tạm dừng tất cả');
+  function togglePlayPause() {
+    sendAction('/player/play-pause', 'Đã gửi Phát / Tạm dừng');
   }
 
   function sendAction(endpoint, successMsg) {
