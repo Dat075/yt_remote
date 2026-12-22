@@ -1,6 +1,6 @@
 {
-    "versionCode":  8,
-    "versionName":  "1.7",
+    "versionCode":  9,
+    "versionName":  "1.8",
     "apkUrl":  "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
-    "changelog":  "Tu dong bat che do nghe nhac khi mo link YT Music"
+    "changelog":  "Sua loi tu mo nhac khi khong co yeu cau"
 }

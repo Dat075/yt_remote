@@ -5,9 +5,9 @@
 <!-- LATEST_RELEASE_START -->
 ## PhiÃªn báº£n má»›i nháº¥t
 
-- **Version**: `v1.7` (`versionCode = 8`)
+- **Version**: `v1.8` (`versionCode = 9`)
 - **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.88 MB`)
-- **Thay Ä‘á»•i**: Tu dong bat che do nghe nhac khi mo link YT Music
+- **Thay Ä‘á»•i**: Sua loi tu mo nhac khi khong co yeu cau
 <!-- LATEST_RELEASE_END -->
 
 ---
