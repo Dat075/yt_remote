@@ -303,6 +303,7 @@ class RemoteControlService : Service() {
                         cancelRepeatPlayback()
                         json(JSONObject().put("status", "ok"))
                     }
+                    "/player/pause" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
                     "/player/play-pause" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                     "/player/previous" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                     "/player/next" -> handleMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
@@ -460,6 +461,7 @@ class RemoteControlService : Service() {
                             }
                         }
                         "CANCEL_REPEAT" -> cancelRepeatPlayback()
+                        "PAUSE_ALL" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE) }
                         "PAUSE_YOUTUBE", "PLAY_PAUSE" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
                         "PREVIOUS" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
                         "NEXT" -> mainHandler.post { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }

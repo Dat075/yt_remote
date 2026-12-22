@@ -85,6 +85,8 @@ class CommandClient {
         })
     }
 
+    /** Tạm dừng TẤT CẢ (chỉ pause, không bao giờ play ngược lại). */
+    suspend fun pauseAll(device: Device) = sendSimpleCommand(device, "PAUSE_ALL")
     suspend fun playPause(device: Device) = sendSimpleCommand(device, "PLAY_PAUSE")
     suspend fun previous(device: Device) = sendSimpleCommand(device, "PREVIOUS")
     suspend fun next(device: Device) = sendSimpleCommand(device, "NEXT")

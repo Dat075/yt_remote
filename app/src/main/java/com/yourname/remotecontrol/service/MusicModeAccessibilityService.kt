@@ -165,6 +165,13 @@ class MusicModeAccessibilityService : AccessibilityService() {
                 resetRequest()
             }
             PlaybackMode.VIDEO -> {
+                if (clickedOnce) {
+                    // Đã bấm đúng 1 lần mà giao diện vẫn báo VIDEO (desc chưa cập nhật kịp).
+                    // TUYỆT ĐỐI không bấm thêm — bấm nữa sẽ đảo ngược chế độ (chuyển qua lại).
+                    Log.d(TAG, "Clicked once but still VIDEO (desc=${switchTarget.description}); stop to keep mode stable")
+                    resetRequest()
+                    return
+                }
                 val targetNode = switchTarget.clickNode
                 val bounds = android.graphics.Rect()
                 targetNode.getBoundsInScreen(bounds)
@@ -179,11 +186,12 @@ class MusicModeAccessibilityService : AccessibilityService() {
                     switchTarget.toggleNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 }
 
-                if (dispatched && !clickedOnce) {
-                    // Xác minh lại sau ~1.2s xem đã chuyển sang "Đang phát bài hát" chưa
+                if (dispatched) {
+                    // Chỉ bấm MỘT lần mỗi yêu cầu. Lần chạy sau chỉ để xác minh;
+                    // nếu vẫn VIDEO thì dừng (không bấm lại) => chế độ cố định.
                     clickedOnce = true
                     mainHandler.removeCallbacks(attemptRunnable)
-                    mainHandler.postDelayed(attemptRunnable, 1200L)
+                    mainHandler.postDelayed(attemptRunnable, 1500L)
                 } else if (!scheduleRetry(1200L)) {
                     Log.w(TAG, "Failed to switch to Song mode after retries")
                 }

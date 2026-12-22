@@ -168,6 +168,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun sendNext() = launchCommand { commandClient.next(it) }
     fun sendPrevious() = launchCommand { commandClient.previous(it) }
+    /** Tạm dừng tất cả — chỉ pause, không toggle. */
+    fun sendPauseAll() = launchCommand(successMessage = "Đã tạm dừng tất cả") { commandClient.pauseAll(it) }
     fun sendPlayPause() = launchCommand { commandClient.playPause(it) }
     fun sendSetVolume(volume: Int) {
         val device = _pairedDevice.value ?: return

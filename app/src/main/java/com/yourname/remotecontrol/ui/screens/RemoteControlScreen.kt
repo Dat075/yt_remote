@@ -52,7 +52,6 @@ fun RemoteControlScreen(
     var autoPlaylist by remember { mutableStateOf(true) }
     var preferMusic by remember { mutableStateOf(true) }
     var activeStoppable by remember { mutableStateOf(false) }
-    var isPlayPauseActive by remember { mutableStateOf(false) }
     var volume by remember { mutableIntStateOf(75) }
     val focusManager = LocalFocusManager.current
     val isMixOrPlaylist = remember(youtubeUrl, linkInfo) {
@@ -64,7 +63,6 @@ fun RemoteControlScreen(
         if (url.isEmpty()) return@sendVideo
         viewModel.sendLoadVideo(url, repeatCount, autoPlaylist, preferMusic)
         activeStoppable = repeatCount > 1 || (YouTubeHelper.isPlaylistOrMix(url) && autoPlaylist)
-        isPlayPauseActive = true
         focusManager.clearFocus()
     }
 
@@ -352,7 +350,6 @@ fun RemoteControlScreen(
                                                 )
                                                 viewModel.sendLoadVideo(trackUrl, 1, false)
                                                 activeStoppable = false
-                                                isPlayPauseActive = true
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -547,15 +544,12 @@ fun RemoteControlScreen(
                 )
 
                 PlayerControlButton(
-                    icon = if (isPlayPauseActive) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    label = "Phát / Tạm dừng",
+                    icon = Icons.Default.Pause,
+                    label = "Tạm dừng tất cả",
                     size = 76.dp,
                     iconSize = 38.dp,
                     color = Brush.linearGradient(listOf(PurplePrimary, PurpleDark)),
-                    onClick = {
-                        viewModel.sendPlayPause()
-                        isPlayPauseActive = !isPlayPauseActive
-                    }
+                    onClick = { viewModel.sendPauseAll() }
                 )
 
                 PlayerControlButton(

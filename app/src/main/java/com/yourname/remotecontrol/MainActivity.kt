@@ -25,6 +25,7 @@ import com.yourname.remotecontrol.model.Device
 import com.yourname.remotecontrol.service.RemoteControlService
 import com.yourname.remotecontrol.service.ScreenOffReceiver
 import com.yourname.remotecontrol.service.MusicModeAccessibilityService
+import com.yourname.remotecontrol.service.YouTubeHelper
 import com.yourname.remotecontrol.ui.screens.DeviceListScreen
 import com.yourname.remotecontrol.ui.screens.RemoteControlScreen
 import com.yourname.remotecontrol.ui.theme.*
@@ -80,6 +81,27 @@ class MainActivity : ComponentActivity() {
                 return false
             }
             return pendingYoutubeUrl != null || pendingYoutubeMusicUrl != null
+        }
+
+        // VideoId của bài đã tự chuyển "Nghe nhạc" gần nhất.
+        // Chỉ tự chuyển lại khi mở bài KHÁC (tránh chuyển qua chuyển lại).
+        @Volatile
+        private var lastSongModeVideoId: String? = null
+
+        /**
+         * Chỉ cho phép tự bấm "Nghe nhạc" khi đây là bài KHÁC với bài đã
+         * tự chuyển gần nhất. Mở lại cùng link (lặp bài, resume app) sẽ
+         * KHÔNG kích hoạt chuyển chế độ => chế độ phát được cố định.
+         */
+        fun shouldAutoSwitchSongMode(url: String): Boolean {
+            val vid = try {
+                YouTubeHelper.extractVideoId(url) ?: url
+            } catch (_: Exception) {
+                url
+            }
+            if (vid == lastSongModeVideoId) return false
+            lastSongModeVideoId = vid
+            return true
         }
     }
 
@@ -336,14 +358,19 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {}
             return
         }
-        // Tự chuyển chế độ "Nghe nhạc" qua AccessibilityService (nếu được bật)
-        try {
-            MusicModeAccessibilityService.requestSongModeSwitch(delayMs = 3500L)
-            if (!MusicModeAccessibilityService.isEnabled()) {
-                Log.d("MainActivity", "MusicMode a11y not enabled; user should enable it manually")
-                showAccessbilityPrompt = true
-            }
-        } catch (_: Exception) {}
+        // Tự chuyển chế độ "Nghe nhạc" CHỈ khi mở bài khác lần trước.
+        // Mở lại cùng bài => giữ nguyên chế độ hiện tại, không chuyển qua lại.
+        if (shouldAutoSwitchSongMode(url)) {
+            try {
+                MusicModeAccessibilityService.requestSongModeSwitch(delayMs = 3500L)
+                if (!MusicModeAccessibilityService.isEnabled()) {
+                    Log.d("MainActivity", "MusicMode a11y not enabled; user should enable it manually")
+                    showAccessbilityPrompt = true
+                }
+            } catch (_: Exception) {}
+        } else {
+            Log.d("MainActivity", "Same track as before; keep current playback mode (no song-mode switch)")
+        }
     }
 
     override fun onStop() {
