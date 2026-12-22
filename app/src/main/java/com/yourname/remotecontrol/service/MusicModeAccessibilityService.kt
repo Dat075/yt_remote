@@ -39,22 +39,47 @@ class MusicModeAccessibilityService : AccessibilityService() {
         fun isEnabled(): Boolean = instance != null
 
         /**
+         * Kiểm tra nhanh xem người dùng có đang mở app YouTube thường
+         * (không phải YouTube Music) ở tiền cảnh hay không.
+         */
+        fun isRegularYouTubeInForeground(): Boolean {
+            val svc = instance ?: return false
+            val pkg = try {
+                svc.rootInActiveWindow?.packageName?.toString()?.lowercase()
+            } catch (_: Exception) {
+                null
+            } ?: return false
+            return pkg == "com.google.android.youtube" ||
+                pkg.endsWith(".android.youtube") ||
+                (pkg.contains("youtube") && !pkg.contains("music"))
+        }
+
+        /**
          * Yêu cầu service tự bấm nút "Nghe nhạc" sau khi YouTube Music mở link.
          * @param delayMs thời gian chờ (từ lúc gọi) trước khi bắt đầu tìm nút.
          */
-        fun requestSongModeSwitch(delayMs: Long = 3500L) {
+        fun requestSongModeSwitch(delayMs: Long = 2500L) {
             pendingRequestTime = System.currentTimeMillis()
             Log.d(TAG, "Song-mode request scheduled in ${delayMs}ms, active=${instance != null}")
             val svc = instance ?: run {
                 Log.w(TAG, "Service not enabled, cannot auto-switch song mode")
                 return
             }
-            svc.mainHandler.postDelayed({ svc.trySwitchToSongMode() }, delayMs)
+            svc.scheduleAttempt(delayMs)
         }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var retries = 0
+    private var clickedOnce = false
+    private val attemptRunnable = Runnable { trySwitchToSongMode() }
+
+    private fun scheduleAttempt(delayMs: Long) {
+        retries = 0
+        clickedOnce = false
+        mainHandler.removeCallbacks(attemptRunnable)
+        mainHandler.postDelayed(attemptRunnable, delayMs)
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -63,7 +88,7 @@ class MusicModeAccessibilityService : AccessibilityService() {
         // Nếu có request bị giữ trước khi service được bật, thực hiện luôn
         val pending = pendingRequestTime
         if (pending != 0L && System.currentTimeMillis() - pending < 60_000L) {
-            mainHandler.postDelayed({ trySwitchToSongMode() }, 3500L)
+            scheduleAttempt(2500L)
         }
     }
 
@@ -74,67 +99,105 @@ class MusicModeAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(attemptRunnable)
         instance = null
         super.onDestroy()
     }
 
+    private fun resetRequest() {
+        pendingRequestTime = 0L
+        retries = 0
+        clickedOnce = false
+        mainHandler.removeCallbacks(attemptRunnable)
+    }
+
+    private fun scheduleRetry(delayMs: Long = 1000L, maxRetries: Int = 12): Boolean {
+        return if (retries++ < maxRetries) {
+            mainHandler.removeCallbacks(attemptRunnable)
+            mainHandler.postDelayed(attemptRunnable, delayMs)
+            true
+        } else {
+            resetRequest()
+            false
+        }
+    }
+
     /**
-     * Duyệt cây node hiện tại (chỉ trên app YT Music), tìm nút "Nghe nhạc" và bấm.
+     * Duyệt cây node hiện tại (chỉ trên app YT Music), kiểm tra trạng thái
+     * của nút chuyển Song/Video và chỉ bấm khi đang ở chế độ Video.
      */
     private fun trySwitchToSongMode() {
         val requestTime = pendingRequestTime
         if (requestTime == 0L) return
         if (System.currentTimeMillis() - requestTime > 45_000L) {
-            pendingRequestTime = 0L
-            retries = 0
+            resetRequest()
             return
         }
 
-        val root = rootInActiveWindow ?: return
+        val root = rootInActiveWindow
+        if (root == null) {
+            if (!scheduleRetry(1000L)) {
+                Log.d(TAG, "rootInActiveWindow remained null after retries, giving up")
+            }
+            return
+        }
 
         // Chỉ xử lý khi app hiện tại là YouTube Music
         val pkg = root.packageName?.toString()
         if (pkg !in supportedPackages) {
-            if (retries++ < 10) {
-                mainHandler.postDelayed({ trySwitchToSongMode() }, 1500L)
-            } else {
-                pendingRequestTime = 0L
-                retries = 0
-                Log.d(TAG, "YT Music/Morphe window not active after retries, giving up")
+            if (!scheduleRetry(1000L)) {
+                Log.d(TAG, "YT Music/Morphe window not active after retries (last=$pkg), giving up")
             }
             return
         }
 
-        val found = findSongModeToggle(root)
-        if (found != null) {
-            val bounds = android.graphics.Rect()
-            found.getBoundsInScreen(bounds)
-            Log.d(TAG, "Found song-mode toggle: text=${found.text} desc=${found.contentDescription} bounds=$bounds")
-            val ok = if (bounds.width() > 0 && bounds.height() > 0) {
-                clickScreenPoint(bounds.centerX(), bounds.centerY())
-            } else {
-                found.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val switchTarget = findSwitchTarget(root)
+        if (switchTarget == null) {
+            if (!scheduleRetry(1000L)) {
+                Log.d(TAG, "Song-mode toggle not found after retries (audio-only track or player minimized)")
             }
-            Log.d(TAG, "Clicked song-mode toggle, result=$ok")
-            pendingRequestTime = 0L
-            retries = 0
-        } else {
-            // Fallback theo tọa độ đã đo trên thiết bị 1080x1920: (211,126).
-            // Dùng tỷ lệ để tương đối với các độ phân giải khác.
-            val metrics = resources.displayMetrics
-            val x = (metrics.widthPixels * 211f / 1080f).toInt()
-            val y = (metrics.heightPixels * 126f / 1920f).toInt()
-            Log.d(TAG, "Song-mode node not found; fallback gesture at $x,$y")
-            val ok = clickScreenPoint(x, y)
-            if (ok) {
-                pendingRequestTime = 0L
-                retries = 0
-            } else if (retries++ < 8) {
-                mainHandler.postDelayed({ trySwitchToSongMode() }, 1500L)
-            } else {
-                pendingRequestTime = 0L
-                retries = 0
-                Log.d(TAG, "Fallback coordinate click failed after retries")
+            return
+        }
+
+        when (switchTarget.mode) {
+            PlaybackMode.SONG -> {
+                Log.d(TAG, "Already in Song/Music mode (desc=${switchTarget.description}), no click needed")
+                resetRequest()
+            }
+            PlaybackMode.VIDEO -> {
+                val targetNode = switchTarget.clickNode
+                val bounds = android.graphics.Rect()
+                targetNode.getBoundsInScreen(bounds)
+                Log.d(
+                    TAG,
+                    "Video mode detected (desc=${switchTarget.description}); clicking song target bounds=$bounds"
+                )
+                val dispatched = if (bounds.width() > 0 && bounds.height() > 0) {
+                    clickScreenPoint(bounds.centerX(), bounds.centerY()) ||
+                        switchTarget.toggleNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } else {
+                    switchTarget.toggleNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+
+                if (dispatched && !clickedOnce) {
+                    // Xác minh lại sau ~1.2s xem đã chuyển sang "Đang phát bài hát" chưa
+                    clickedOnce = true
+                    mainHandler.removeCallbacks(attemptRunnable)
+                    mainHandler.postDelayed(attemptRunnable, 1200L)
+                } else if (!scheduleRetry(1200L)) {
+                    Log.w(TAG, "Failed to switch to Song mode after retries")
+                }
+            }
+            PlaybackMode.UNKNOWN -> {
+                // Nếu chưa xác định rõ trạng thái từ description, tránh bấm nhầm làm đảo ngược chế độ
+                if (!clickedOnce) {
+                    Log.d(TAG, "Switch toggle found but mode unknown (desc=${switchTarget.description}); retrying")
+                    if (!scheduleRetry(1000L)) {
+                        Log.d(TAG, "Giving up with unknown switch mode")
+                    }
+                } else {
+                    resetRequest()
+                }
             }
         }
     }
@@ -157,27 +220,38 @@ class MusicModeAccessibilityService : AccessibilityService() {
         )
     }
 
+    private enum class PlaybackMode {
+        VIDEO, SONG, UNKNOWN
+    }
+
+    private data class SwitchTarget(
+        val toggleNode: AccessibilityNodeInfo,
+        val clickNode: AccessibilityNodeInfo,
+        val mode: PlaybackMode,
+        val description: String
+    )
+
     /**
-     * Tìm nút "Nghe nhạc" trong cây node của YouTube Music.
-     *
-     * Bộ 2 icon ở giữa thanh trên cùng của YT Music (màn hình xem):
-     *   - Icon TRÁI: tai nghe (headphones)  -> "Nghe nhạc" / "Audio" / "Song mode"
-     *   - Icon PHẢI: play (video)           -> "Xem clip" / "Video" / "Video mode"
-     *
-     * Khi app ở chế độ Video (Xem clip), nút trái có contentDescription/text
-     * chứa "Audio"/"Song"/"Nghe nhạc"/"Listen" — click nó sẽ chuyển sang
-     * chế độ Nghe nhạc.
+     * Tìm bộ chuyển Nghe nhạc / Xem video của YouTube Music:
+     *   - `audio_video_switch_toggle` (clickable=true, bounds=[414,78][666,173] trên 1080x1920):
+     *     contentDescription = "Đang phát video" / "Playing video" khi đang phát video,
+     *     hoặc "Đang phát bài hát" / "Playing song" khi đang ở chế độ nghe nhạc.
+     *   - `song_icon` (icon tai nghe bên trái, bounds=[414,78][540,173]):
+     *     vị trí chính xác để bấm chuyển sang chế độ nghe nhạc.
      */
-    private fun findSongModeToggle(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findSwitchTarget(root: AccessibilityNodeInfo): SwitchTarget? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
 
-        // Morphe/YT Music đã xác nhận resource-id này ở UI dump.
+        var toggleNode: AccessibilityNodeInfo? = null
+        var songIconNode: AccessibilityNodeInfo? = null
+
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
             val id = node.viewIdResourceName ?: ""
-            if (id.contains("audio_video_switch") || id.contains("switch_pill")) {
-                return node
+            when {
+                id.endsWith("audio_video_switch_toggle") -> toggleNode = node
+                id.endsWith("song_icon") -> songIconNode = node
             }
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
@@ -185,20 +259,38 @@ class MusicModeAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Fallback theo nội dung hiển thị hoặc description.
-        val keywords = listOf(
-            "audio", "song", "nghe nhạc", "listen", "headphones", "music mode", "audio only",
-            "music", "bài hát", "nghe bài hát"
-        )
+        if (toggleNode != null) {
+            val desc = toggleNode.contentDescription?.toString()?.trim().orEmpty()
+            val txt = toggleNode.text?.toString()?.trim().orEmpty()
+            val combined = "$desc $txt".trim()
+            val mode = detectPlaybackMode(combined)
+            val clickNode = songIconNode ?: toggleNode
+            return SwitchTarget(
+                toggleNode = toggleNode,
+                clickNode = clickNode,
+                mode = mode,
+                description = combined
+            )
+        }
+
+        // Fallback theo contentDescription / text nếu bản YT Music khác không dùng id trên
+        val songKeywords = listOf("đang phát bài hát", "playing song", "playing audio", "audio only")
+        val videoKeywords = listOf("đang phát video", "playing video", "switch to song", "switch to audio", "chuyển sang bài hát", "chuyển sang nghe nhạc")
+
         queue.add(root)
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
             if (node.isClickable) {
-                val desc = node.contentDescription?.toString()?.lowercase() ?: ""
-                val txt = node.text?.toString()?.lowercase() ?: ""
-                val search = "$desc $txt"
-                if (keywords.any { search.contains(it) }) {
-                    return node
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val txt = node.text?.toString()?.trim().orEmpty()
+                val search = "$desc $txt".lowercase()
+                when {
+                    songKeywords.any { search.contains(it) } -> {
+                        return SwitchTarget(node, songIconNode ?: node, PlaybackMode.SONG, "$desc $txt".trim())
+                    }
+                    videoKeywords.any { search.contains(it) } -> {
+                        return SwitchTarget(node, songIconNode ?: node, PlaybackMode.VIDEO, "$desc $txt".trim())
+                    }
                 }
             }
             for (i in 0 until node.childCount) {
@@ -207,5 +299,40 @@ class MusicModeAccessibilityService : AccessibilityService() {
             }
         }
         return null
+    }
+
+    private fun detectPlaybackMode(label: String): PlaybackMode {
+        val lower = label.lowercase()
+        if (lower.isBlank()) return PlaybackMode.UNKNOWN
+
+        val songIndicators = listOf(
+            "đang phát bài hát",
+            "đang nghe nhạc",
+            "playing song",
+            "playing audio",
+            "song mode",
+            "audio mode",
+            "audio only",
+            "chuyển sang video",
+            "switch to video"
+        )
+        if (songIndicators.any { lower.contains(it) }) {
+            return PlaybackMode.SONG
+        }
+
+        val videoIndicators = listOf(
+            "đang phát video",
+            "playing video",
+            "video mode",
+            "chuyển sang bài hát",
+            "chuyển sang nghe nhạc",
+            "switch to song",
+            "switch to audio"
+        )
+        if (videoIndicators.any { lower.contains(it) }) {
+            return PlaybackMode.VIDEO
+        }
+
+        return PlaybackMode.UNKNOWN
     }
 }

@@ -35,6 +35,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     companion object {
+        private const val PENDING_URL_TTL_MS = 15_000L
+
         // URL YouTube đang chờ mở - được set bởi Service
         @Volatile
         var pendingYoutubeUrl: String? = null
@@ -42,6 +44,43 @@ class MainActivity : ComponentActivity() {
         // URL YouTube Music đang chờ mở - được set bởi Service
         @Volatile
         var pendingYoutubeMusicUrl: String? = null
+
+        // Thời điểm Service đặt yêu cầu mở URL (dùng để hủy yêu cầu quá hạn)
+        @Volatile
+        var pendingRequestTimeMs: Long = 0L
+
+        fun setPendingYouTubeUrl(url: String) {
+            pendingYoutubeMusicUrl = null
+            pendingYoutubeUrl = url
+            pendingRequestTimeMs = System.currentTimeMillis()
+        }
+
+        fun setPendingYouTubeMusicUrl(url: String) {
+            pendingYoutubeUrl = null
+            pendingYoutubeMusicUrl = url
+            pendingRequestTimeMs = System.currentTimeMillis()
+        }
+
+        fun clearPendingUrls() {
+            pendingYoutubeUrl = null
+            pendingYoutubeMusicUrl = null
+            pendingRequestTimeMs = 0L
+        }
+
+        /**
+         * URL chờ mở chỉ có hiệu lực trong PENDING_URL_TTL_MS (15s).
+         * Quá hạn => xóa ngay để tránh "tự mở nhạc" khi không còn yêu cầu
+         * (ví dụ: lệnh mở cũ bị fail / thông báo bị bỏ qua từ lâu).
+         */
+        fun hasValidPendingUrl(): Boolean {
+            val t = pendingRequestTimeMs
+            if (t == 0L) return false
+            if (System.currentTimeMillis() - t > PENDING_URL_TTL_MS) {
+                clearPendingUrls()
+                return false
+            }
+            return pendingYoutubeUrl != null || pendingYoutubeMusicUrl != null
+        }
     }
 
     private val viewModel: DeviceViewModel by viewModels()
@@ -217,8 +256,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val isYoutubeBounce = intent?.hasExtra("youtube_url") == true ||
-            pendingYoutubeUrl != null || pendingYoutubeMusicUrl != null
+        // Chỉ coi là "bounce mở nhạc" nếu URL chờ còn hạn (<= 15s)
+        val isYoutubeBounce = intent?.hasExtra("youtube_url") == true || hasValidPendingUrl()
         if (!isYoutubeBounce) {
             viewModel.checkUpdateIfNeeded()
         }
@@ -230,19 +269,23 @@ class MainActivity : ComponentActivity() {
         // Đảm bảo service & Web Remote server luôn tự kích hoạt khi mở app
         RemoteControlService.ensureStarted(this)
 
+        // Hủy URL quá hạn (15s) — tránh tự mở/phát nhạc khi không có yêu cầu mới
+        if (!hasValidPendingUrl()) {
+            clearPendingUrls()
+        }
+
         // Kiểm tra URL YouTube / YouTube Music đang chờ từ Service
         val musicUrl = pendingYoutubeMusicUrl
         val url = pendingYoutubeUrl
         if (musicUrl != null) {
-            pendingYoutubeMusicUrl = null
-            pendingYoutubeUrl = null
+            clearPendingUrls()
             Log.d("MainActivity", "Opening pending YouTube Music URL: $musicUrl")
             // Mở YouTube Music sau 500ms để app kịp render
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 openYouTubeMusicApp(musicUrl)
             }, 500)
         } else if (url != null) {
-            pendingYoutubeUrl = null
+            clearPendingUrls()
             Log.d("MainActivity", "Opening pending YouTube URL: $url")
             // Mở YouTube sau 500ms để app kịp render
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -322,6 +365,8 @@ class MainActivity : ComponentActivity() {
             } else {
                 pendingYoutubeUrl = url
             }
+            // Làm mới thời điểm nhận để URL vừa nhận luôn còn hạn khi onResume chạy
+            pendingRequestTimeMs = System.currentTimeMillis()
         }
     }
 

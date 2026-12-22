@@ -623,7 +623,8 @@ class RemoteControlService : Service() {
     }
 
     private fun openYouTube(url: String) {
-        MainActivity.pendingYoutubeUrl = url
+        // Dùng helper để ghi nhận thời điểm yêu cầu (URL chỉ còn hạn 15s)
+        MainActivity.setPendingYouTubeUrl(url)
         launchMainActivity(
             youtubeUrl = url,
             openAsMusic = false,
@@ -637,7 +638,8 @@ class RemoteControlService : Service() {
     }
 
     private fun openYouTubeMusic(url: String) {
-        MainActivity.pendingYoutubeMusicUrl = url
+        // Dùng helper để ghi nhận thời điểm yêu cầu (URL chỉ còn hạn 15s)
+        MainActivity.setPendingYouTubeMusicUrl(url)
         launchMainActivity(
             youtubeUrl = url,
             openAsMusic = true,

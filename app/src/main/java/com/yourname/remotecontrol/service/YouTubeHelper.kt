@@ -379,7 +379,7 @@ object YouTubeHelper {
      */
     enum class VideoSource { YOUTUBE, MUSIC, UNKNOWN }
 
-    private val musicHostPattern = Regex("""^https?://(music\.)?youtube\.com/.+$""", RegexOption.IGNORE_CASE)
+    private val musicHostPattern = Regex("""^https?://music\.youtube\.com/.+$""", RegexOption.IGNORE_CASE)
     private val musicAppParamPattern = Regex("""[?&]app=m(&|$)""", RegexOption.IGNORE_CASE)
 
     fun isMusicLink(url: String): Boolean {
