@@ -5,9 +5,9 @@
 <!-- LATEST_RELEASE_START -->
 ## PhiÃªn báº£n má»›i nháº¥t
 
-- **Version**: `v1.8` (`versionCode = 9`)
+- **Version**: `v1.9` (`versionCode = 10`)
 - **APK Release**: [update/app-release.apk](update/app-release.apk) (`2.88 MB`)
-- **Thay Ä‘á»•i**: Sua loi tu mo nhac khi khong co yeu cau
+- **Thay Ä‘á»•i**: Nut tam dung dung tat ca; co dinh che do nghe nhac
 <!-- LATEST_RELEASE_END -->
 
 ---

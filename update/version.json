@@ -1,6 +1,6 @@
 {
-    "versionCode":  9,
-    "versionName":  "1.8",
+    "versionCode":  10,
+    "versionName":  "1.9",
     "apkUrl":  "https://raw.githubusercontent.com/Dat075/yt_remote/main/update/app-release.apk",
-    "changelog":  "Sua loi tu mo nhac khi khong co yeu cau"
+    "changelog":  "Nut tam dung dung tat ca; co dinh che do nghe nhac"
 }
